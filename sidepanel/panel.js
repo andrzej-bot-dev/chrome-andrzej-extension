@@ -244,75 +244,112 @@ function setSite({ allowed, origin }) {
   $("site-allow").disabled = !origin;
 }
 
-// Model catalog grouped by backend: OpenClaw + each provider with a key.
-// Option value: "<group>::<modelId>", where group is "openclaw" or "direct:<id>".
+// Model catalog — searchable, provider-grouped combobox. The same model name can
+// exist at several providers (DeepSeek direct vs via OpenRouter), so the provider
+// is always visible as a group header in the results.
+let CATALOG = { groups: [], active: null };
+let currentSel = { group: "", model: "" };   // effective selection (group key + full model id)
+const MAX_ITEMS = 80;
+
+function shortName(id) { return (id || "").replace(/^.*\//, ""); }
+function groupLabel(key) { return CATALOG.groups.find((g) => g.key === key)?.label || key; }
+
 function setCatalog({ groups, active }) {
-  const sel = $("model-select");
-  sel.innerHTML = "";
-  const hasModels = groups?.some(g => g.models.length > 0);
-  if (!hasModels) {
-    const o = document.createElement("option");
-    o.value = ""; o.textContent = "Choose model…"; o.disabled = true; o.selected = true;
-    sel.appendChild(o);
-    sel.disabled = false;
+  CATALOG = { groups: groups || [], active: active || null };
+  if (!CATALOG.groups.some((g) => g.models.length)) {
     modelSelected = false;
+    currentModel = "";
+    currentSel = { group: "", model: "" };
+    $("model-btn").textContent = "Choose model…";
+    $("model-btn").title = "Select model / provider";
+    closeModelPop();
     updateSendState();
     return;
   }
-  sel.disabled = false;
-  const activeVal = active ? `${active.group}::${active.model || ""}` : "";
-  let matched = false;
-  for (const g of groups) {
-    const og = document.createElement("optgroup");
-    og.label = g.label;
-    if (!g.models.length) {
-      const o = document.createElement("option");
-      o.value = `${g.key}::`; o.textContent = "(default / connect to load list)";
-      og.appendChild(o);
-      if (o.value === activeVal) { o.selected = true; matched = true; }
-    }
-    for (const m of g.models) {
-      const o = document.createElement("option");
-      o.value = `${g.key}::${m.id}`;
-      o.textContent = (m.label || m.id).replace(/^.*\//, "");
-      if (o.value === activeVal) { o.selected = true; matched = true; }
-      og.appendChild(o);
-    }
-    sel.appendChild(og);
+  // Resolve the effective selection: the saved one if still valid, else the first available
+  const g = CATALOG.groups.find((x) => x.key === CATALOG.active?.group && x.models.length)
+    || CATALOG.groups.find((x) => x.models.length);
+  let m = "";
+  if (g) {
+    m = (CATALOG.active?.group === g.key && CATALOG.active.model && g.models.some((x) => x.id === CATALOG.active.model))
+      ? CATALOG.active.model
+      : (g.models[0]?.id || "");
   }
-  // if the saved selection is in a group without a model list — select its default entry
-  if (!matched && active) {
-    const fallback = [...sel.options].find((o) => o.value.startsWith(active.group + "::"));
-    if (fallback) fallback.selected = true;
+  applyModelSelection(g?.key || "", m, { notify: false });
+  // Apply the backend's saved selection to the controller once (auto-select)
+  if (m && CATALOG.active?.model && !lastAppliedModel) {
+    lastAppliedModel = `${g.key}::${m}`;
+    send({ t: "select-backend", group: g.key, model: m });
   }
-  // Check if a real model (not empty) is selected
-  const selVal = sel.value.split("::")[1] || "";
-  modelSelected = !!selVal;
-  if (selVal) currentModel = selVal.replace(/^.*\//, "");
+  renderModelList();
+}
+
+function applyModelSelection(groupKey, modelId, { notify = true } = {}) {
+  modelSelected = !!modelId;
+  currentSel = { group: groupKey, model: modelId || "" };
+  if (modelId) currentModel = shortName(modelId);
+  $("model-btn").textContent = modelSelected ? currentModel : "Choose model…";
+  $("model-btn").title = modelSelected ? `${groupLabel(groupKey)} · ${modelId}` : "Select model / provider";
   updateSendState();
-  // Large catalogs (e.g. OpenRouter's 300+ models) get a filter box
-  const total = groups.reduce((n, g) => n + g.models.length, 0);
-  const showFilter = total > 40;
-  $("model-filter-row").classList.toggle("hidden", !showFilter);
-  if (!showFilter) $("model-filter").value = "";
-  applyModelFilter();
-
-  // If a model is auto-selected by backend (from saved settings) but not yet
-  // applied to the panel, send the selection to the controller
-  if (modelSelected && active?.model && !lastAppliedModel) {
-    lastAppliedModel = sel.value;
-    send({ t: "select-backend", group: active.group, model: active.model });
+  if (notify) {
+    lastAppliedModel = `${groupKey}::${modelId}`;
+    send({ t: "select-backend", group: groupKey, model: modelId });
   }
 }
 
-// Filters #model-select options live as the user types (large catalogs only).
-function applyModelFilter() {
-  const q = ($("model-filter").value || "").trim().toLowerCase();
-  for (const o of $("model-select").options) {
-    o.hidden = !!q && !o.textContent.toLowerCase().includes(q) && !o.value.toLowerCase().includes(q);
-  }
+// ---- popover ----
+function openModelPop() {
+  $("model-pop").classList.remove("hidden");
+  $("model-search").value = "";
+  renderModelList();
+  $("model-search").focus();
 }
-$("model-filter").addEventListener("input", applyModelFilter);
+function closeModelPop() { $("model-pop").classList.add("hidden"); }
+
+function renderModelList() {
+  const listEl = $("model-list");
+  const q = ($("model-search").value || "").trim().toLowerCase();
+  listEl.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  let shown = 0, overflow = false, anyGroup = false;
+  for (const g of CATALOG.groups) {
+    if (overflow) break;
+    const models = g.models.filter((m) =>
+      !q || (m.label || m.id).toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
+    if (!models.length) continue;
+    anyGroup = true;
+    const h = document.createElement("div");
+    h.className = "model-grp";
+    h.textContent = g.label;
+    frag.appendChild(h);
+    for (const m of models) {
+      if (shown >= MAX_ITEMS) { overflow = true; break; }
+      const it = document.createElement("div");
+      it.className = "model-it" + (currentSel.group === g.key && currentSel.model === m.id ? " picked" : "");
+      it.dataset.group = g.key;
+      it.dataset.model = m.id;
+      const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = m.label || m.id;
+      const mid = document.createElement("span"); mid.className = "mid"; mid.textContent = m.id;
+      it.append(nm, mid);
+      frag.appendChild(it);
+      shown++;
+    }
+  }
+  if (!anyGroup && CATALOG.groups.some((g) => g.models.length)) {
+    const n = document.createElement("div");
+    n.className = "model-note";
+    n.textContent = `nothing matches "${q}"`;
+    frag.appendChild(n);
+  }
+  if (overflow) {
+    const n = document.createElement("div");
+    n.className = "model-note";
+    n.textContent = "… more results — keep typing to narrow down";
+    frag.appendChild(n);
+  }
+  listEl.appendChild(frag);
+  listEl.querySelector(".model-it")?.classList.add("active");
+}
 
 function updateSendState() {
   const btn = $("btn-send");
@@ -467,15 +504,38 @@ $("btn-new").addEventListener("click", () => send({ t: "new-chat" }));
 $("btn-settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
 $("btn-open-options").addEventListener("click", () => chrome.runtime.openOptionsPage());
 $("btn-reconnect").addEventListener("click", () => send({ t: "reconnect" }));
-$("model-select").addEventListener("change", (e) => {
-  const v = e.target.value || "";
-  const i = v.indexOf("::");
-  if (i < 0) return;
-  const model = v.slice(i + 2);
-  modelSelected = !!model;
-  if (model) currentModel = model;
-  updateSendState();
-  send({ t: "select-backend", group: v.slice(0, i), model });
+// Model combobox interactions
+$("model-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if ($("model-pop").classList.contains("hidden")) openModelPop(); else closeModelPop();
+});
+$("model-search").addEventListener("input", () => renderModelList());
+$("model-search").addEventListener("keydown", (e) => {
+  const items = [...$("model-list").querySelectorAll(".model-it")];
+  if (e.key === "Escape") { e.stopPropagation(); closeModelPop(); return; }
+  if (!items.length) return;
+  let idx = items.findIndex((it) => it.classList.contains("active"));
+  if (e.key === "ArrowDown") { e.preventDefault(); idx = (idx + 1) % items.length; }
+  else if (e.key === "ArrowUp") { e.preventDefault(); idx = (idx - 1 + items.length) % items.length; }
+  else if (e.key === "Enter") {
+    e.preventDefault();
+    const it = items[Math.max(0, idx)];
+    applyModelSelection(it.dataset.group, it.dataset.model);
+    closeModelPop();
+    return;
+  } else return;
+  items.forEach((it, i) => it.classList.toggle("active", i === idx));
+  items[idx].scrollIntoView({ block: "nearest" });
+});
+$("model-list").addEventListener("click", (e) => {
+  const it = e.target.closest(".model-it");
+  if (!it) return;
+  applyModelSelection(it.dataset.group, it.dataset.model);
+  closeModelPop();
+});
+document.addEventListener("click", (e) => {
+  const box = document.querySelector(".model-box");
+  if (!box?.contains(e.target)) closeModelPop();
 });
 $("site-allow").addEventListener("change", (e) => send({ t: "site-toggle", allowed: e.target.checked }));
 $("btn-history").addEventListener("click", () => {

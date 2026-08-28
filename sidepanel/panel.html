@@ -15,7 +15,13 @@
       </label>
     </div>
     <div class="top-actions">
-      <select id="model-select" title="Select model / provider"></select>
+      <div class="model-box">
+        <button id="model-btn" type="button" title="Select model / provider">Choose model…</button>
+        <div id="model-pop" class="hidden">
+          <input id="model-search" type="text" placeholder="🔍 Search models…" autocomplete="off" spellcheck="false">
+          <div id="model-list"></div>
+        </div>
+      </div>
       <button id="btn-new" class="icon-btn" title="New conversation">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -27,9 +33,6 @@
       </button>
     </div>
   </header>
-  <div id="model-filter-row" class="hidden">
-    <input type="text" id="model-filter" placeholder="🔍 Filter models…" autocomplete="off">
-  </div>
 
   <main id="chat"></main>
 
