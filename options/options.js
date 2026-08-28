@@ -159,7 +159,9 @@ function buildProviderRows(keys, models, urls) {
       const { visible, total } = applyModelFilter(p.id);
       if (total) $(`pres-${p.id}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
     });
- = document.createElement("div");
+    $(`pmodel-${p.id}`).addEventListener("change", () => updateMeta(p.id));
+
+    const urlRow = document.createElement("div");
     urlRow.innerHTML = `<label>${p.label}</label><input type="text" id="url-${p.id}" placeholder="${p.baseUrl}">`;
     urlWrap.appendChild(urlRow);
     $(`url-${p.id}`).value = urls[p.id] || "";
