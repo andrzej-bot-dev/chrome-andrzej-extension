@@ -159,27 +159,7 @@ function buildProviderRows(keys, models, urls) {
       const { visible, total } = applyModelFilter(p.id);
       if (total) $(`pres-${p.id}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
     });
-    $(`pmodel-${p.id}`).addEventListener("change", () => updateMeta(p.id));
-
-    // Auto-fetch models when API key is entered (on blur, with debounce)
-    const keyInput = $(`key-${p.id}`);
-    keyInput.addEventListener("blur", () => {
-      const val = keyInput.value.trim();
-      if (val && val.length > 5) {
-        fetchModels(p.id);
-      }
-    });
-    // Also auto-fetch on paste (common flow: paste key from clipboard)
-    keyInput.addEventListener("paste", () => {
-      setTimeout(() => {
-        const val = keyInput.value.trim();
-        if (val && val.length > 5) {
-          fetchModels(p.id);
-        }
-      }, 100);
-    });
-
-    const urlRow = document.createElement("div");
+ = document.createElement("div");
     urlRow.innerHTML = `<label>${p.label}</label><input type="text" id="url-${p.id}" placeholder="${p.baseUrl}">`;
     urlWrap.appendChild(urlRow);
     $(`url-${p.id}`).value = urls[p.id] || "";
