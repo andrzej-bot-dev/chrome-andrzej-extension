@@ -1,3 +1,6 @@
+// Settings page — auto-saving. No "Save" button: every field persists shortly
+// after you stop typing (debounced). Model lists are searchable comboboxes —
+// plain <select> doesn't scale to OpenRouter's 300+ models.
 import { loadSettings, saveSettings } from "../lib/settings.js";
 import { OpenClawGateway } from "../lib/gateway.js";
 import { DirectBackend } from "../lib/direct.js";
@@ -17,11 +20,14 @@ function wireTabs() {
   }));
 }
 
-// ---------------------------------------------------------------- LLM providers
+// ---------------------------------------------------------------- state
 
-const MODEL_META = {};   // pid -> Map(modelId -> {name, contextLength, pricingIn, pricingOut, vision})
-let STORED_KEYS = {};    // keys as loaded from storage (for the "saved/dirty" badge)
-let MODELS_CACHE = {};   // last fetched model lists (persisted for the panel catalog)
+const PICKERS = {};     // pid -> { models: [{id,name,contextLength,pricingIn,pricingOut,vision}], byId: Map, selId: "" }
+let STORED_KEYS = {};   // keys as last saved (for the badge)
+let MODELS_CACHE = {};  // last fetched model lists (persisted for the panel catalog)
+let saveTimer = null;
+
+// ---------------------------------------------------------------- helpers
 
 function fmtPrice(v) {
   if (v == null) return null;
@@ -29,7 +35,7 @@ function fmtPrice(v) {
   return "$" + (v >= 10 ? v.toFixed(1) : v.toFixed(2));
 }
 
-// Human-readable line for the selected model: vendor name, context, price per 1M tokens, vision.
+// Meta line for a model: context · price per 1M tokens · vision
 function metaLine(m) {
   if (!m) return "";
   const parts = [];
@@ -40,66 +46,225 @@ function metaLine(m) {
   return parts.join(" · ");
 }
 
-function updateMeta(pid) {
-  const sel = $(`pmodel-${pid}`);
-  const m = MODEL_META[pid]?.get(sel.value);
-  $(`pmeta-${pid}`).textContent = metaLine(m);
+function statusFlash(text, ok = true) {
+  const st = $("status");
+  st.textContent = text;
+  st.className = ok ? "ok" : "err";
+  setTimeout(() => { st.textContent = ""; st.className = ""; }, 1800);
 }
 
-// Live-filters a provider's model dropdown as the user types in the search box.
-function applyModelFilter(pid) {
-  const q = ($(`pfilter-${pid}`).value || "").trim().toLowerCase();
-  const sel = $(`pmodel-${pid}`);
-  let visible = 0;
-  for (const o of sel.options) {
-    const hit = !q || o.textContent.toLowerCase().includes(q) || o.value.toLowerCase().includes(q);
-    o.hidden = !hit;
-    if (hit) visible++;
+// ---------------------------------------------------------------- auto-save
+
+const AUTO_FIELDS = [
+  { id: "gw-url", pick: (v) => ["gatewayUrl", v.trim().replace(/\/+$/, "")] },
+  { id: "gw-url-remote", pick: (v) => ["gatewayUrlRemote", v.trim().replace(/\/+$/, "")] },
+  { id: "gw-token", pick: (v) => ["gatewayToken", v.trim()] },
+  { id: "a-name", pick: (v) => ["assistantName", v.trim() || "Andrzej"] },
+  { id: "a-mode", pick: (v) => ["actionMode", v] },
+  { id: "a-maxsteps", num: true, clamp: [1, 1000, 200], key: "maxSteps" },
+  { id: "a-maxtok", num: true, clamp: [256, 128000, 8192], key: "directMaxTokens" },
+  { id: "a-fanconcurrency", num: true, clamp: [1, 20, 4], key: "fanOutConcurrency" },
+  { id: "a-fanmaxtasks", num: true, clamp: [1, 50, 10], key: "fanOutMaxTasks" },
+  { id: "a-fantimeout", num: true, clamp: [30, 600, 180], key: "fanOutWorkerTimeout", ms: true },
+  { id: "a-fandepth", num: true, clamp: [1, 5, 2], key: "fanOutMaxDepth" },
+];
+const AUTO_CHECKS = ["a-screenshots", "a-debug"]; // {checked} -> same-named keys
+
+function collectPatch() {
+  const patch = {};
+  for (const f of AUTO_FIELDS) {
+    const el = $(f.id);
+    if (!el) continue;
+    if (f.num) {
+      const [min, max, dflt] = f.clamp;
+      const n = Math.max(min, Math.min(max, Number(el.value) || dflt));
+      patch[f.key] = f.ms ? Math.max(30000, Math.min(600000, n * 1000)) : n;
+    } else {
+      const [k, v] = f.pick(el.value);
+      patch[k] = v;
+    }
   }
-  return { visible, total: sel.options.length };
+  // Checkbox fields (explicit keys — clearer than a mapping loop)
+  if ($("a-screenshots")) patch.allowScreenshots = $("a-screenshots").checked;
+  if ($("a-debug")) patch.debug = $("a-debug").checked;
+
+  const providerKeys = {}, providerModels = {}, providerBaseUrls = {};
+  for (const p of PROVIDER_PRESETS) {
+    const k = $(`key-${p.id}`)?.value.trim();
+    if (k) providerKeys[p.id] = k;
+    const m = PICKERS[p.id]?.selId;
+    if (m) providerModels[p.id] = m;
+    const u = $(`url-${p.id}`)?.value.trim().replace(/\/+$/, "");
+    if (u) providerBaseUrls[p.id] = u;
+  }
+  return { ...patch, providerKeys, providerModels, providerBaseUrls };
 }
+
+async function saveNow() {
+  const patch = collectPatch();
+  try {
+    await saveSettings(patch);
+    STORED_KEYS = { ...patch.providerKeys };
+    statusFlash("✓ saved");
+    for (const p of PROVIDER_PRESETS) updateKeyBadge(p.id);
+  } catch (e) {
+    statusFlash("save failed: " + e.message, false);
+  }
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 700);
+}
+
+function wireAutoSave() {
+  for (const f of AUTO_FIELDS) $(f.id)?.addEventListener("input", scheduleSave);
+  for (const id of AUTO_CHECKS) $(id)?.addEventListener("change", scheduleSave);
+  // Advanced: base URL overrides
+  for (const p of PROVIDER_PRESETS) {
+    $(`url-${p.id}`)?.addEventListener("input", scheduleSave);
+  }
+  // Provider keys auto-save too; badge shows "auto-saving…" until it lands
+  for (const p of PROVIDER_PRESETS) {
+    $(`key-${p.id}`)?.addEventListener("input", () => { updateKeyBadge(p.id); scheduleSave(); });
+  }
+  // Flush pending changes when the page goes away (guarded for non-browser contexts)
+  const flushPending = () => { if (saveTimer) { clearTimeout(saveTimer); saveNow(); } };
+  if (typeof addEventListener === "function") addEventListener("pagehide", flushPending);
+  else if (typeof window !== "undefined") window.addEventListener("pagehide", flushPending);
+}
+
+// ---------------------------------------------------------------- key badges
 
 function updateKeyBadge(pid) {
   const el = $(`kbadge-${pid}`);
+  if (!el) return;
   const v = $(`key-${pid}`).value.trim();
   if (!v) { el.className = "key-badge none"; el.textContent = "no key"; }
   else if (STORED_KEYS[pid] === v) { el.className = "key-badge set"; el.textContent = "✓ key saved"; }
-  else { el.className = "key-badge dirty"; el.textContent = "press Save ↴"; }
+  else { el.className = "key-badge dirty"; el.textContent = "auto-saving…"; }
 }
 
-// Fills a provider's model dropdown. `models` is a list (strings or {id,…});
-// `selected` is the model to select (preserved even if outside the list).
-function fillModelSelect(pid, models, selected) {
-  const sel = $(`pmodel-${pid}`);
-  const cur = selected != null ? selected : sel.value;
-  sel.innerHTML = "";
-  const map = MODEL_META[pid] = new Map();
-  const list = models.map((m) => (typeof m === "string" ? { id: m } : m)).filter((m) => m.id);
-  list.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
-  for (const m of list) map.set(m.id, m);
-  let ids = [...new Set(list.map((m) => m.id))];
-  if (cur && !ids.includes(cur)) ids = [cur, ...ids];
-  if (!ids.length) {
-    const o = document.createElement("option");
-    o.value = ""; o.textContent = "no models loaded — click Refresh models"; o.disabled = true;
-    sel.appendChild(o);
-    sel.disabled = true;
-  } else {
-    sel.disabled = false;
-    for (const id of ids) {
-      const m = map.get(id) || { id };
-      const o = document.createElement("option");
-      o.value = id;
-      o.textContent = m.name ? `${m.name} (${id})` : id;
-      if (id === cur) o.selected = true;
-      sel.appendChild(o);
-    }
-  }
-  sel.value = cur && ids.includes(cur) ? cur : sel.value;
-  const { visible, total } = applyModelFilter(pid);
-  if (total) $(`pres-${pid}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
+// ---------------------------------------------------------------- model combobox
+
+function displayOf(m) { return m?.name || m?.id || ""; }
+
+function setPickerModels(pid, models, selected) {
+  const st = PICKERS[pid] ??= { models: [], byId: new Map(), selId: "" };
+  st.models = models.filter((m) => m?.id);
+  st.byId = new Map(st.models.map((m) => [m.id, m]));
+  if (selected) st.selId = selected;
+  const inp = $(`psearch-${pid}`);
+  inp.disabled = !st.models.length;
+  inp.placeholder = st.models.length ? "Search & pick a model…" : "no models yet — click Refresh models";
+  const m = st.byId.get(st.selId) || { id: st.selId };
+  inp.value = st.selId ? displayOf(m) : "";
   updateMeta(pid);
 }
+
+function updateMeta(pid) {
+  const st = PICKERS[pid];
+  const m = st?.selId ? (st.byId.get(st.selId) || { id: st.selId }) : null;
+  const line = metaLine(m);
+  $(`pmeta-${pid}`).textContent = m ? (m.id + (line ? "  ·  " + line : "")) : "";
+}
+
+function openPop(pid) {
+  $(`ppop-${pid}`).classList.add("open");
+  renderPickerList(pid);
+}
+function closePop(pid) {
+  $(`ppop-${pid}`).classList.remove("open");
+}
+
+function filteredModels(pid, q) {
+  const st = PICKERS[pid];
+  const query = (q || "").trim().toLowerCase();
+  if (!query) return st.models;
+  return st.models.filter((m) =>
+    m.id.toLowerCase().includes(query) || (m.name || "").toLowerCase().includes(query));
+}
+
+const MAX_ITEMS = 60;
+
+function renderPickerList(pid, activeIdx = 0) {
+  const pop = $(`ppop-${pid}`);
+  const st = PICKERS[pid];
+  const q = $(`psearch-${pid}`).value;
+  const list = filteredModels(pid, q);
+  pop.innerHTML = "";
+  pop.dataset.active = activeIdx;
+  if (!list.length) {
+    pop.innerHTML = `<div class="model-empty">nothing matches "${q}" — try fewer letters or Refresh models</div>`;
+    return;
+  }
+  const shown = list.slice(0, MAX_ITEMS);
+  shown.forEach((m, i) => {
+    const item = document.createElement("div");
+    item.className = "model-item" + (i === activeIdx ? " active" : "") + (m.id === st.selId ? " picked" : "");
+    const meta = metaLine(m);
+    item.innerHTML = `<span class="mname"></span><span class="mmeta"></span>`;
+    item.querySelector(".mname").textContent = displayOf(m) === m.id ? m.id : `${displayOf(m)} · ${m.id}`;
+    item.querySelector(".mmeta").textContent = meta;
+    item.addEventListener("mousedown", (e) => { e.preventDefault(); pickModel(pid, m.id); }); // mousedown beats blur
+    pop.appendChild(item);
+  });
+  if (list.length > MAX_ITEMS) {
+    const more = document.createElement("div");
+    more.className = "model-empty";
+    more.textContent = `… ${list.length - MAX_ITEMS} more — keep typing to narrow down`;
+    pop.appendChild(more);
+  }
+  const activeEl = pop.querySelector(".model-item.active");
+  activeEl?.scrollIntoView({ block: "nearest" });
+}
+
+function pickModel(pid, id) {
+  const st = PICKERS[pid];
+  st.selId = id;
+  const m = st.byId.get(id) || { id };
+  $(`psearch-${pid}`).value = displayOf(m);
+  closePop(pid);
+  updateMeta(pid);
+  scheduleSave();
+}
+
+function wirePicker(pid) {
+  const inp = $(`psearch-${pid}`);
+  const pop = $(`ppop-${pid}`);
+
+  inp.addEventListener("focus", () => { inp.select(); openPop(pid); });
+  inp.addEventListener("input", () => renderPickerList(pid, 0));
+  inp.addEventListener("keydown", (e) => {
+    const items = filteredModels(pid, inp.value).slice(0, MAX_ITEMS);
+    let idx = Number(pop.dataset.active || 0);
+    if (e.key === "ArrowDown") { e.preventDefault(); idx = Math.min(items.length - 1, idx + 1); renderPickerList(pid, idx); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); idx = Math.max(0, idx - 1); renderPickerList(pid, idx); }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      if (items[idx]) pickModel(pid, items[idx].id);
+      else closePop(pid);
+    }
+    else if (e.key === "Escape") { closePop(pid); inp.blur(); }
+  });
+  inp.addEventListener("blur", () => {
+    closePop(pid);
+    // Accept an exact id/name typed manually; otherwise restore current selection
+    const st = PICKERS[pid];
+    const q = inp.value.trim().toLowerCase();
+    if (q) {
+      const exact = st.models.find((m) => m.id.toLowerCase() === q || (m.name || "").toLowerCase() === q);
+      if (exact && exact.id !== st.selId) { pickModel(pid, exact.id); return; }
+    }
+    const m = st.selId ? (st.byId.get(st.selId) || { id: st.selId }) : null;
+    inp.value = m ? displayOf(m) : "";
+  });
+  document.addEventListener("click", (e) => {
+    if (!pop.contains(e.target) && e.target !== inp) closePop(pid);
+  });
+}
+
+// ---------------------------------------------------------------- provider rows
 
 function buildProviderRows(keys, models, urls) {
   const wrap = $("providers");
@@ -124,10 +289,10 @@ function buildProviderRows(keys, models, urls) {
         <a href="${p.keysUrl}" target="_blank" rel="noopener" class="prov-key">get a key ↗</a>
       </div>
       <div class="prov-model">
-        <input type="text" class="model-filter" id="pfilter-${p.id}" placeholder="🔍 Filter models…" autocomplete="off">
-        <div class="prov-line">
-          <select id="pmodel-${p.id}" title="Model for this provider" disabled></select>
-          <button type="button" class="ghost prov-test" data-id="${p.id}">Refresh models</button>
+        <div class="model-box prov-line">
+          <input type="text" id="psearch-${p.id}" placeholder="no models yet — click Refresh models" autocomplete="off" spellcheck="false" disabled>
+          <button type="button" class="ghost prov-test" data-id="${p.id}" style="height:100%">Refresh</button>
+          <div class="model-pop" id="ppop-${p.id}"></div>
         </div>
         <div class="model-meta" id="pmeta-${p.id}"></div>
         <div class="prov-result" id="pres-${p.id}"></div>
@@ -135,15 +300,15 @@ function buildProviderRows(keys, models, urls) {
     (p.aggregator ? orWrap : wrap).appendChild(row);
     $(`key-${p.id}`).value = keys[p.id] || "";
     updateKeyBadge(p.id);
-    fillModelSelect(p.id, MODELS_CACHE[p.id] || [], models[p.id] || "");
+    setPickerModels(p.id, MODELS_CACHE[p.id] || [], models[p.id] || "");
+    wirePicker(p.id);
 
-    // Key editing: badge reflects saved/dirty state; fetch models when a key lands
+    // Fetch models when a key lands (blur / paste)
     const keyInput = $(`key-${p.id}`);
     const maybeFetch = () => {
       const val = keyInput.value.trim();
       if (val && val.length > 5) fetchModels(p.id);
     };
-    keyInput.addEventListener("input", () => updateKeyBadge(p.id));
     keyInput.addEventListener("blur", maybeFetch);
     keyInput.addEventListener("paste", () => setTimeout(maybeFetch, 100));
 
@@ -154,13 +319,7 @@ function buildProviderRows(keys, models, urls) {
       e.currentTarget.textContent = show ? "🙈" : "👁";
     });
 
-    // Model search + meta line
-    $(`pfilter-${p.id}`).addEventListener("input", () => {
-      const { visible, total } = applyModelFilter(p.id);
-      if (total) $(`pres-${p.id}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
-    });
-    $(`pmodel-${p.id}`).addEventListener("change", () => updateMeta(p.id));
-
+    // Advanced: base URL override row
     const urlRow = document.createElement("div");
     urlRow.innerHTML = `<label>${p.label}</label><input type="text" id="url-${p.id}" placeholder="${p.baseUrl}">`;
     urlWrap.appendChild(urlRow);
@@ -168,7 +327,7 @@ function buildProviderRows(keys, models, urls) {
   }
 }
 
-// Fetches the current model list from a provider (live /models) and fills the dropdown.
+// Fetches the current model list from a provider (live /models) and fills the picker.
 async function fetchModels(pid) {
   const out = $(`pres-${pid}`);
   out.className = "prov-result";
@@ -188,19 +347,19 @@ async function fetchModels(pid) {
   be.setSelection(pid, "");
   try {
     const models = await be.listModels();
-    fillModelSelect(pid, models, $(`pmodel-${pid}`).value);
+    setPickerModels(pid, models, PICKERS[pid]?.selId || "");
     // Persist the list so the side panel can show the catalog for non-active providers too
     MODELS_CACHE[pid] = models;
     saveSettings({ providerModelsCache: { ...MODELS_CACHE } }); // fire & forget
     out.className = "prov-result ok";
-    out.textContent = `OK ✓ ${models.length} models${key ? " — pick one above" : " (public catalog — add a key to chat)"}`;
+    out.textContent = `OK ✓ ${models.length} models${key ? " — search above" : " (public catalog — add a key to chat)"}`;
   } catch (e) {
     out.className = "prov-result err";
     out.textContent = "error: " + e.message;
   }
 }
 
-// ---------------------------------------------------------------- init / save
+// ---------------------------------------------------------------- init
 
 async function init() {
   wireTabs();
@@ -233,6 +392,8 @@ async function init() {
   STORED_KEYS = { ...(s.providerKeys || {}) };
   MODELS_CACHE = { ...(s.providerModelsCache || {}) };
   buildProviderRows(s.providerKeys || {}, s.providerModels || {}, s.providerBaseUrls || {});
+  wireAutoSave();
+
   // Auto-fetch models on init for providers with a key (+ OpenRouter's public catalog, keyless)
   for (const p of PROVIDER_PRESETS) {
     if (s.providerKeys?.[p.id] || (p.aggregator && !(s.providerModelsCache?.[p.id]?.length))) {
@@ -244,41 +405,7 @@ async function init() {
     b.addEventListener("click", () => fetchModels(b.dataset.id)));
 }
 
-$("btn-save").addEventListener("click", async () => {
-  const providerKeys = {};
-  const providerModels = {};
-  const providerBaseUrls = {};
-  for (const p of PROVIDER_PRESETS) {
-    const k = $(`key-${p.id}`).value.trim();
-    if (k) providerKeys[p.id] = k;
-    const m = $(`pmodel-${p.id}`).value.trim();
-    if (m) providerModels[p.id] = m;
-    const u = $(`url-${p.id}`).value.trim().replace(/\/+$/, "");
-    if (u) providerBaseUrls[p.id] = u;
-  }
-  await saveSettings({
-    gatewayUrl: $("gw-url").value.trim().replace(/\/+$/, ""),
-    gatewayUrlRemote: $("gw-url-remote").value.trim().replace(/\/+$/, ""),
-    gatewayToken: $("gw-token").value.trim(),
-    assistantName: $("a-name").value.trim() || "Andrzej",
-    actionMode: $("a-mode").value,
-    maxSteps: Math.max(1, Math.min(1000, Number($("a-maxsteps").value) || 200)),
-    directMaxTokens: Math.max(256, Math.min(128000, Number($("a-maxtok").value) || 8192)),
-    allowScreenshots: $("a-screenshots").checked,
-    debug: $("a-debug").checked,
-    fanOutConcurrency: Math.max(1, Math.min(20, Number($("a-fanconcurrency").value) || 4)),
-    fanOutMaxTasks: Math.max(1, Math.min(50, Number($("a-fanmaxtasks").value) || 10)),
-    fanOutWorkerTimeout: Math.max(30000, Math.min(600000, (Number($("a-fantimeout").value) || 180) * 1000)),
-    fanOutMaxDepth: Math.max(1, Math.min(5, Number($("a-fandepth").value) || 2)),
-    providerKeys,
-    providerModels,
-    providerBaseUrls,
-  });
-  const st = $("status");
-  st.textContent = "Saved ✓";
-  st.className = "ok";
-  setTimeout(() => (st.textContent = ""), 2500);
-});
+// ---------------------------------------------------------------- gateway test
 
 $("btn-test").addEventListener("click", async () => {
   const out = $("test-result");

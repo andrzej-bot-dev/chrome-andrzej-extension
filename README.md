@@ -76,10 +76,13 @@ Supported presets: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google),
 DeepSeek, Z.ai (GLM), Qwen (Alibaba), Kimi (Moonshot). Paste a key — the model
 list auto-fetches, pick a model and **Save**.
 
-Long lists (OpenRouter has 300+) get a **🔍 filter box** — in Settings above the
-model dropdown, and in the side panel's model selector when the catalog is large.
-Each provider shows a live key badge: `no key` / `✓ key saved` / `press Save`
-(after editing). Keys can be revealed with the 👁 button.
+Settings **save automatically** — no Save button; everything persists a moment
+after you stop typing. Model pickers are **searchable comboboxes** — type a few
+letters, pick with ↑↓ + Enter or click; each result shows live pricing
+($/M in·out), context length and a 👁 vision badge. The side panel's model
+selector gets a filter box when the catalog is large (40+ models).
+Each provider shows a live key badge: `no key` / `✓ key saved`. Keys can be
+revealed with the 👁 button.
 
 The last fetched model list is cached locally, so the panel's model dropdown
 shows all your providers' catalogs — not just the active one.
