@@ -62,13 +62,27 @@ If you want to use OpenClaw — section 2. If direct mode is enough
 
 In ⚙︎ Settings open the **"🔑 Models & keys"** tab:
 
-1. For your chosen provider (Claude, ChatGPT, Gemini, DeepSeek, Z.ai, Qwen, Kimi —
-   each has its own logo) click **"where to get a key ↗"**, generate an API key
-   and paste it into the field.
-2. Click **"Fetch models"** — the extension will pull the current model list
-   using your key and populate the dropdown (no need to type names).
-3. Select a model from the list and **Save**. The same model will be suggested in the panel.
-4. In the panel, in the model dropdown, switch to that provider's group.
+Two ways to connect models:
+
+**OpenRouter (recommended)** — one key gives you every vendor's models
+(Claude, GPT, Gemini, GLM, DeepSeek, Kimi, Qwen, …) with a single unified bill:
+1. Click **"get a key ↗"** in the OpenRouter card, generate a key, paste it, **Save**.
+2. The model list loads automatically (it's a public catalog — it works even
+   without a key, so you can browse before committing). For each model you'll see
+   context length, price per 1M tokens and a 👁 vision badge.
+
+**Direct provider keys (optional)** — no middleman, one key per provider.
+Supported presets: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google),
+DeepSeek, Z.ai (GLM), Qwen (Alibaba), Kimi (Moonshot). Paste a key — the model
+list auto-fetches, pick a model and **Save**.
+
+Long lists (OpenRouter has 300+) get a **🔍 filter box** — in Settings above the
+model dropdown, and in the side panel's model selector when the catalog is large.
+Each provider shows a live key badge: `no key` / `✓ key saved` / `press Save`
+(after editing). Keys can be revealed with the 👁 button.
+
+The last fetched model list is cached locally, so the panel's model dropdown
+shows all your providers' catalogs — not just the active one.
 
 API addresses and format (OpenAI-/Anthropic-compatible) are in the presets — you don't need
 to enter them. If a provider changes their endpoint, the address can be overridden in "Advanced".

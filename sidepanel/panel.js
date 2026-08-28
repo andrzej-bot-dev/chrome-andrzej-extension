@@ -290,6 +290,12 @@ function setCatalog({ groups, active }) {
   modelSelected = !!selVal;
   if (selVal) currentModel = selVal.replace(/^.*\//, "");
   updateSendState();
+  // Large catalogs (e.g. OpenRouter's 300+ models) get a filter box
+  const total = groups.reduce((n, g) => n + g.models.length, 0);
+  const showFilter = total > 40;
+  $("model-filter-row").classList.toggle("hidden", !showFilter);
+  if (!showFilter) $("model-filter").value = "";
+  applyModelFilter();
 
   // If a model is auto-selected by backend (from saved settings) but not yet
   // applied to the panel, send the selection to the controller
@@ -298,6 +304,15 @@ function setCatalog({ groups, active }) {
     send({ t: "select-backend", group: active.group, model: active.model });
   }
 }
+
+// Filters #model-select options live as the user types (large catalogs only).
+function applyModelFilter() {
+  const q = ($("model-filter").value || "").trim().toLowerCase();
+  for (const o of $("model-select").options) {
+    o.hidden = !!q && !o.textContent.toLowerCase().includes(q) && !o.value.toLowerCase().includes(q);
+  }
+}
+$("model-filter").addEventListener("input", applyModelFilter);
 
 function updateSendState() {
   const btn = $("btn-send");

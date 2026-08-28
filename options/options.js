@@ -19,34 +19,94 @@ function wireTabs() {
 
 // ---------------------------------------------------------------- LLM providers
 
-// Fills a provider's model dropdown. `models` is a list (strings or {id});
+const MODEL_META = {};   // pid -> Map(modelId -> {name, contextLength, pricingIn, pricingOut, vision})
+let STORED_KEYS = {};    // keys as loaded from storage (for the "saved/dirty" badge)
+let MODELS_CACHE = {};   // last fetched model lists (persisted for the panel catalog)
+
+function fmtPrice(v) {
+  if (v == null) return null;
+  if (v === 0) return "free";
+  return "$" + (v >= 10 ? v.toFixed(1) : v.toFixed(2));
+}
+
+// Human-readable line for the selected model: vendor name, context, price per 1M tokens, vision.
+function metaLine(m) {
+  if (!m) return "";
+  const parts = [];
+  if (m.contextLength) parts.push(Math.round(m.contextLength / 1000) + "k ctx");
+  const pin = fmtPrice(m.pricingIn), pout = fmtPrice(m.pricingOut);
+  if (pin || pout) parts.push(`${pin || "?"}/M in · ${pout || "?"}/M out`);
+  if (m.vision) parts.push("👁 vision");
+  return parts.join(" · ");
+}
+
+function updateMeta(pid) {
+  const sel = $(`pmodel-${pid}`);
+  const m = MODEL_META[pid]?.get(sel.value);
+  $(`pmeta-${pid}`).textContent = metaLine(m);
+}
+
+// Live-filters a provider's model dropdown as the user types in the search box.
+function applyModelFilter(pid) {
+  const q = ($(`pfilter-${pid}`).value || "").trim().toLowerCase();
+  const sel = $(`pmodel-${pid}`);
+  let visible = 0;
+  for (const o of sel.options) {
+    const hit = !q || o.textContent.toLowerCase().includes(q) || o.value.toLowerCase().includes(q);
+    o.hidden = !hit;
+    if (hit) visible++;
+  }
+  return { visible, total: sel.options.length };
+}
+
+function updateKeyBadge(pid) {
+  const el = $(`kbadge-${pid}`);
+  const v = $(`key-${pid}`).value.trim();
+  if (!v) { el.className = "key-badge none"; el.textContent = "no key"; }
+  else if (STORED_KEYS[pid] === v) { el.className = "key-badge set"; el.textContent = "✓ key saved"; }
+  else { el.className = "key-badge dirty"; el.textContent = "press Save ↴"; }
+}
+
+// Fills a provider's model dropdown. `models` is a list (strings or {id,…});
 // `selected` is the model to select (preserved even if outside the list).
 function fillModelSelect(pid, models, selected) {
   const sel = $(`pmodel-${pid}`);
   const cur = selected != null ? selected : sel.value;
   sel.innerHTML = "";
-  const ids = [...new Set(models.map((m) => (typeof m === "string" ? m : m.id)).filter(Boolean))];
-  if (cur && !ids.includes(cur)) ids.unshift(cur);
+  const map = MODEL_META[pid] = new Map();
+  const list = models.map((m) => (typeof m === "string" ? { id: m } : m)).filter((m) => m.id);
+  list.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
+  for (const m of list) map.set(m.id, m);
+  let ids = [...new Set(list.map((m) => m.id))];
+  if (cur && !ids.includes(cur)) ids = [cur, ...ids];
   if (!ids.length) {
     const o = document.createElement("option");
-    o.value = ""; o.textContent = "enter API key to load models"; o.disabled = true;
+    o.value = ""; o.textContent = "no models loaded — click Refresh models"; o.disabled = true;
     sel.appendChild(o);
     sel.disabled = true;
-    return;
+  } else {
+    sel.disabled = false;
+    for (const id of ids) {
+      const m = map.get(id) || { id };
+      const o = document.createElement("option");
+      o.value = id;
+      o.textContent = m.name ? `${m.name} (${id})` : id;
+      if (id === cur) o.selected = true;
+      sel.appendChild(o);
+    }
   }
-  for (const id of ids) {
-    const o = document.createElement("option");
-    o.value = id; o.textContent = id;
-    if (id === cur) o.selected = true;
-    sel.appendChild(o);
-  }
-  sel.disabled = false;
+  sel.value = cur && ids.includes(cur) ? cur : sel.value;
+  const { visible, total } = applyModelFilter(pid);
+  if (total) $(`pres-${pid}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
+  updateMeta(pid);
 }
 
 function buildProviderRows(keys, models, urls) {
   const wrap = $("providers");
+  const orWrap = $("or-body");
   const urlWrap = $("provider-urls");
   wrap.innerHTML = "";
+  orWrap.innerHTML = "";
   urlWrap.innerHTML = "";
   for (const p of PROVIDER_PRESETS) {
     const row = document.createElement("div");
@@ -55,22 +115,51 @@ function buildProviderRows(keys, models, urls) {
       <div class="prov-head">
         ${brandSvg(p.id, 24)}
         <span class="pname">${p.label}</span>
+        <span class="key-badge none" id="kbadge-${p.id}">no key</span>
         <span class="pfmt">${p.format === "anthropic" ? "Anthropic-compatible" : "OpenAI-compatible"}</span>
       </div>
       <div class="prov-line">
         <input type="password" id="key-${p.id}" placeholder="API key (${p.keyHint})" autocomplete="off">
+        <button type="button" class="ghost eye" id="eye-${p.id}" title="Show / hide key">👁</button>
         <a href="${p.keysUrl}" target="_blank" rel="noopener" class="prov-key">get a key ↗</a>
       </div>
       <div class="prov-model">
+        <input type="text" class="model-filter" id="pfilter-${p.id}" placeholder="🔍 Filter models…" autocomplete="off">
         <div class="prov-line">
           <select id="pmodel-${p.id}" title="Model for this provider" disabled></select>
           <button type="button" class="ghost prov-test" data-id="${p.id}">Refresh models</button>
         </div>
+        <div class="model-meta" id="pmeta-${p.id}"></div>
         <div class="prov-result" id="pres-${p.id}"></div>
       </div>`;
-    wrap.appendChild(row);
+    (p.aggregator ? orWrap : wrap).appendChild(row);
     $(`key-${p.id}`).value = keys[p.id] || "";
-    fillModelSelect(p.id, [], models[p.id] || "");
+    updateKeyBadge(p.id);
+    fillModelSelect(p.id, MODELS_CACHE[p.id] || [], models[p.id] || "");
+
+    // Key editing: badge reflects saved/dirty state; fetch models when a key lands
+    const keyInput = $(`key-${p.id}`);
+    const maybeFetch = () => {
+      const val = keyInput.value.trim();
+      if (val && val.length > 5) fetchModels(p.id);
+    };
+    keyInput.addEventListener("input", () => updateKeyBadge(p.id));
+    keyInput.addEventListener("blur", maybeFetch);
+    keyInput.addEventListener("paste", () => setTimeout(maybeFetch, 100));
+
+    // Show/hide the key
+    $(`eye-${p.id}`).addEventListener("click", (e) => {
+      const show = keyInput.type === "password";
+      keyInput.type = show ? "text" : "password";
+      e.currentTarget.textContent = show ? "🙈" : "👁";
+    });
+
+    // Model search + meta line
+    $(`pfilter-${p.id}`).addEventListener("input", () => {
+      const { visible, total } = applyModelFilter(p.id);
+      if (total) $(`pres-${p.id}`).dataset.count = `${visible === total ? total : visible + " / " + total} models`;
+    });
+    $(`pmodel-${p.id}`).addEventListener("change", () => updateMeta(p.id));
 
     // Auto-fetch models when API key is entered (on blur, with debounce)
     const keyInput = $(`key-${p.id}`);
@@ -104,7 +193,9 @@ async function fetchModels(pid) {
   out.textContent = "fetching…";
   const key = $(`key-${pid}`).value.trim();
   const urlOverride = $(`url-${pid}`)?.value.trim();
-  if (!key) { out.className = "prov-result err"; out.textContent = "enter an API key first"; return; }
+  const p = PROVIDER_PRESETS.find((x) => x.id === pid);
+  // OpenRouter's /models is public — the catalog can be browsed without a key.
+  if (!key && !p?.aggregator) { out.className = "prov-result err"; out.textContent = "enter an API key first"; return; }
   const be = new DirectBackend({
     getSettings: () => ({
       providerKeys: { [pid]: key },
@@ -116,8 +207,11 @@ async function fetchModels(pid) {
   try {
     const models = await be.listModels();
     fillModelSelect(pid, models, $(`pmodel-${pid}`).value);
+    // Persist the list so the side panel can show the catalog for non-active providers too
+    MODELS_CACHE[pid] = models;
+    saveSettings({ providerModelsCache: { ...MODELS_CACHE } }); // fire & forget
     out.className = "prov-result ok";
-    out.textContent = `OK ✓ ${models.length} models — select from the list above`;
+    out.textContent = `OK ✓ ${models.length} models${key ? " — pick one above" : " (public catalog — add a key to chat)"}`;
   } catch (e) {
     out.className = "prov-result err";
     out.textContent = "error: " + e.message;
@@ -154,10 +248,12 @@ async function init() {
   $("a-fantimeout").value = Math.round((s.fanOutWorkerTimeout ?? 180000) / 1000);
   $("a-fandepth").value = s.fanOutMaxDepth ?? 2;
 
+  STORED_KEYS = { ...(s.providerKeys || {}) };
+  MODELS_CACHE = { ...(s.providerModelsCache || {}) };
   buildProviderRows(s.providerKeys || {}, s.providerModels || {}, s.providerBaseUrls || {});
-  // Auto-fetch models on init for providers that have a key
+  // Auto-fetch models on init for providers with a key (+ OpenRouter's public catalog, keyless)
   for (const p of PROVIDER_PRESETS) {
-    if (s.providerKeys?.[p.id]) {
+    if (s.providerKeys?.[p.id] || (p.aggregator && !(s.providerModelsCache?.[p.id]?.length))) {
       fetchModels(p.id);
     }
   }
