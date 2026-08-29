@@ -178,8 +178,13 @@ function filteredModels(pid, q) {
   const st = PICKERS[pid];
   const query = (q || "").trim().toLowerCase();
   if (!query) return st.models;
-  return st.models.filter((m) =>
-    m.id.toLowerCase().includes(query) || (m.name || "").toLowerCase().includes(query));
+  // Token-AND fuzzy match: "deepseek flash" must find "deepseek v4 flash".
+  return st.models.filter((m) => fuzzyMatch(`${m.id} ${m.name || ""}`, query));
+}
+
+function fuzzyMatch(text, q) {
+  const h = text.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((t) => h.includes(t));
 }
 
 const MAX_ITEMS = 60;

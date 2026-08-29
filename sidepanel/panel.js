@@ -346,8 +346,7 @@ function renderModelList() {
   let shown = 0, overflow = false, anyGroup = false;
   for (const g of CATALOG.groups) {
     if (overflow) break;
-    const models = g.models.filter((m) =>
-      !q || (m.label || m.id).toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
+    const models = g.models.filter((m) => fuzzyMatch(`${m.id} ${m.label || ""}`, q));
     if (!models.length) continue;
     anyGroup = true;
     const h = document.createElement("div");
@@ -381,6 +380,14 @@ function renderModelList() {
   }
   listEl.appendChild(frag);
   listEl.querySelector(".model-it")?.classList.add("active");
+}
+
+/** Token-AND fuzzy match: every whitespace-separated query token must appear somewhere
+ *  in the haystack — so "deepseek flash" matches "deepseek v4 flash". */
+function fuzzyMatch(text, q) {
+  if (!q) return true;
+  const h = text.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((t) => h.includes(t));
 }
 
 function updateSendState() {
