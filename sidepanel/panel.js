@@ -135,13 +135,75 @@ function addShot(dataUrl) {
   scrollDown();
 }
 
+// ---- Debug drawer (bottom of sidebar): live timeline of what the agent is doing ----
+let dbgLlmStartAt = 0;
+function dbgFmtMs(ms) { return ms == null ? "?" : (ms >= 10000 ? `${Math.round(ms / 1000)}s` : `${(ms / 1000).toFixed(1)}s`); }
+function dbgAdd(cls, text) {
+  const log = $("dbg-log");
+  if (!log) return;
+  const el = document.createElement("div");
+  el.className = `dbg-row dbg-${cls}`;
+  const ts = document.createElement("span");
+  ts.className = "t";
+  ts.textContent = new Date().toTimeString().slice(0, 8);
+  el.appendChild(ts);
+  el.appendChild(document.createTextNode(text));
+  log.appendChild(el);
+  while (log.children.length > 400) log.removeChild(log.firstChild);
+  if (!$("#debug-drawer").classList.contains("collapsed")) log.scrollTop = log.scrollHeight;
+}
+function onDbg(msg) {
+  switch (msg.kind) {
+    case "llm_start":
+      dbgLlmStartAt = Date.now();
+      dbgAdd("llm", `LLM #${msg.step + 1} start${msg.step ? ` (round-trip ${msg.step})` : ""}`);
+      break;
+    case "llm_first":
+      dbgAdd("llm", `  ↳ first ${msg.phase} token after ${dbgFmtMs(msg.afterMs)}`);
+      break;
+    case "llm_done": {
+      dbgLlmStartAt = 0;
+      const live = $("dbg-live");
+      if (live) live.textContent = "";
+      const parts = [`total ${dbgFmtMs(msg.totalMs)}`];
+      if (msg.ttfbMs != null) parts.push(`TTFB ${dbgFmtMs(msg.ttfbMs)}`);
+      if (msg.thinkMs != null) parts.push(`🧠 ${dbgFmtMs(msg.thinkMs)}`);
+      if (msg.streamMs != null) parts.push(`stream ${dbgFmtMs(msg.streamMs)}`);
+      parts.push(`ctx ~${msg.ctxK}k tok`, `out ${msg.outChars} ch`);
+      dbgAdd(msg.totalMs > 20000 ? "wait" : "llm", `LLM #${msg.step + 1} done · ${parts.join(" · ")}`);
+      break;
+    }
+    case "act": dbgAdd("act", `${msg.tool} · ${dbgFmtMs(msg.ms)} · ${msg.ok ? "ok" : "FAIL"}`); break;
+    case "wait": dbgAdd("wait", `⏳ ${msg.why} · ${dbgFmtMs(msg.ms)}`); break;
+    case "snap": dbgAdd("snap", `snapshot (${msg.kind}) · ${(msg.chars / 1000).toFixed(1)}k ch`); break;
+    case "compact": dbgAdd("info", `🧹 compact @ ~${msg.usedK}k / ${msg.limitK}k tok`); break;
+    case "progress": dbgAdd("info", `▸ ${msg.label}`); break;
+  }
+}
+$("dbg-bar")?.addEventListener("click", (e) => {
+  if (e.target.id === "dbg-clear") { $("dbg-log").innerHTML = ""; return; }
+  $("#debug-drawer").classList.toggle("collapsed");
+});
+
 function setWorking(on, label) {
   $("working").classList.toggle("hidden", !on);
   if (label) $("working-label").textContent = label;
   $("btn-send").disabled = !!on;
+  if (!on && dbgLlmStartAt) {
+    dbgLlmStartAt = 0;
+    const live = $("dbg-live");
+    if (live) live.textContent = "";
+  }
 }
 
-function onPartial(fullText) {
+function onPartial(fullText, activityOnly) {
+  if (dbgLlmStartAt) {
+    const el = Math.round((Date.now() - dbgLlmStartAt) / 1000);
+    const live = $("dbg-live");
+    if (live) live.textContent = activityOnly
+      ? `LLM… ${el}s · 🧠 thinking`
+      : `LLM… ${el}s · ${(((fullText || "").length) / 1000).toFixed(1)}k ch`;
+  }
   let cut = fullText.split(/```(?:browser|json)/)[0];
   // Also strip bare (unfenced) JSON action blocks the model may emit without
   // fences — cut at the start of the line so partial JSON never flashes in the bubble.
@@ -446,7 +508,8 @@ function onMessage(msg) {
     }
     case "user": addMsg("user", msg.text); break;
     case "assistant": onAssistantFinal(msg.text); break;
-    case "partial": onPartial(msg.text); break;
+    case "partial": onPartial(msg.text, msg.act); break;
+    case "dbg": onDbg(msg); break;
     case "note": systemNote(msg.text); pendingBubble = null; break;
     case "chip-add": chips.set(msg.id, addChipEl(msg.label, msg.why)); break;
     case "chip-res": chips.get(msg.id)?.setResult(msg.ok, msg.note, msg.fullError); chips.delete(msg.id); break;

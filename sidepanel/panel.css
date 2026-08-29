@@ -290,3 +290,43 @@ body {
 /* session cost badge + YOLO nudge card */
 .cost-badge { font-size: 11px; opacity: .65; margin-left: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .approval.yolo .q { font-size: 12.5px; }
+
+/* ---- Debug drawer (bottom of sidebar) ---- */
+#debug-drawer {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+  max-height: 38vh;
+  transition: max-height .25s ease;
+  flex: 0 0 auto;
+  background: var(--bg2);
+}
+#debug-drawer.collapsed { max-height: 24px; overflow: hidden; }
+#dbg-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 10px; font-size: 11px;
+  cursor: pointer; user-select: none; opacity: .8;
+}
+#dbg-bar:hover { opacity: 1; }
+.dbg-title { font-weight: 600; white-space: nowrap; }
+#dbg-live {
+  flex: 1; font-family: var(--mono); font-size: 10.5px;
+  opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#dbg-clear {
+  background: none; border: none; color: inherit;
+  cursor: pointer; font-size: 10px; opacity: .55; padding: 0 3px;
+}
+#dbg-clear:hover { opacity: 1; }
+#dbg-log {
+  overflow-y: auto; padding: 0 10px 6px;
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.55;
+}
+#debug-drawer.collapsed #dbg-log { display: none; }
+.dbg-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dbg-row .t { opacity: .45; margin-right: 6px; }
+.dbg-llm { color: #7ab8ff; }
+.dbg-act { color: var(--ok); }
+.dbg-wait { color: var(--warn); }
+.dbg-snap { color: var(--muted); }
+.dbg-info { color: #b9a7ff; }
