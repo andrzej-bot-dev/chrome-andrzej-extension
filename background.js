@@ -111,7 +111,20 @@ function buildDirect() {
     connState = e.detail;
     broadcastAll({ t: "conn", ...connState });
   });
+  gw.addEventListener("usage", (e) => { void onDirectUsage(e.detail); });
   return gw;
+}
+
+/** Per-session cost accounting: persist usage, push a live badge to the owning panel. */
+async function onDirectUsage({ sessionKey, usage }) {
+  try {
+    const { sessionCosts = {} } = await chrome.storage.local.get("sessionCosts");
+    sessionCosts[sessionKey] = usage;
+    chrome.storage.local.set({ sessionCosts });
+    for (const c of controllers.values()) {
+      if (c.sessionKey === sessionKey) c.broadcast({ t: "cost", ...usage });
+    }
+  } catch { /* storage hiccup — non-fatal */ }
 }
 
 function buildGateway() {

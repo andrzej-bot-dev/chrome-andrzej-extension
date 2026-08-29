@@ -165,7 +165,7 @@ function onAssistantFinal(text) {
   }
 }
 
-function addApprovalCard({ id, description, why, origin, sensitive }) {
+function addApprovalCard({ id, description, why, origin, sensitive, label }) {
   const card = document.createElement("div");
   card.className = "approval";
   const q = document.createElement("div");
@@ -186,6 +186,7 @@ function addApprovalCard({ id, description, why, origin, sensitive }) {
   mk("yes", "Execute", "yes");
   mk("", "Reject", "no");
   if (origin && !sensitive) mk("always", "Always on this site", "always");
+  if (origin && !sensitive && label) mk("always", `Always allow “${label.length > 24 ? label.slice(0, 24) + "…" : label}” here`, "always-action");
   card.appendChild(btns);
 
   const verdict = document.createElement("div");
@@ -203,6 +204,37 @@ function finishApprovalCard(id, verdictText) {
   a.card.classList.add("done");
   a.verdict.textContent = verdictText;
   approvalCards.delete(id);
+}
+
+/** Live session-spend badge (USD; OpenRouter = exact, others = estimate). */
+function setCostBadge(msg) {
+  const el = $("cost-badge");
+  if (!el) return;
+  if (!msg || !(msg.usd > 0)) { el.textContent = "–"; return; }
+  el.textContent = (msg.exact ? "" : "≈") + "$" + (msg.usd < 1 ? msg.usd.toFixed(4) : msg.usd.toFixed(2));
+  el.title = `Session spend (USD)\n${msg.in || 0} in / ${msg.out || 0} out tokens · ${msg.reqs || 0} requests` + (msg.exact ? " · exact (provider-reported)" : " · estimated from cached model prices");
+}
+
+/** After N consecutive approvals on one site: offer one-click site autopilot. */
+function addYoloCard(origin) {
+  const card = document.createElement("div");
+  card.className = "approval yolo";
+  const q = document.createElement("div");
+  q.className = "q";
+  q.textContent = `You've approved 5 actions on ${origin} — enable auto-actions for this site?`;
+  card.appendChild(q);
+  const btns = document.createElement("div");
+  btns.className = "buttons";
+  const yes = document.createElement("button");
+  yes.className = "yes"; yes.textContent = "Auto-actions here";
+  yes.addEventListener("click", () => { send({ t: "allow-site", origin }); card.remove(); });
+  const no = document.createElement("button");
+  no.textContent = "Keep asking";
+  no.addEventListener("click", () => card.remove());
+  btns.append(yes, no);
+  card.appendChild(btns);
+  chatEl.appendChild(card);
+  scrollDown();
 }
 
 function renderTranscript(messages) {
@@ -377,6 +409,7 @@ function renderHistory(items) {
     const when = document.createElement("div");
     when.className = "when";
     when.textContent = new Date(it.updatedAt).toLocaleString("en-US");
+    if (it.usd != null) when.textContent += ` · ≈$${it.usd < 1 ? it.usd.toFixed(4) : it.usd.toFixed(2)}`;
     item.append(del, title, when);
     item.addEventListener("click", () => {
       send({ t: "history-pick", key: it.key });
@@ -442,6 +475,8 @@ function onMessage(msg) {
     case "reset": renderTranscript(msg.transcript || []); break;
     case "prefill": $("input").value = msg.text; autoGrow(); $("input").focus(); break;
     case "debug": debugLine(msg.line); break;
+    case "cost": setCostBadge(msg); break;
+    case "yolo-nudge": addYoloCard(msg.origin); break;
   }
 }
 
@@ -456,6 +491,7 @@ function connectPort() {
     port = null;
     setTimeout(connectPort, 500); // wakes the service worker and restores state
   });
+  send({ t: "get-cost" }); // restore the session-spend badge after (re)connect
   // Auto-focus input when panel connects
   setTimeout(() => $("input").focus(), 100);
 }

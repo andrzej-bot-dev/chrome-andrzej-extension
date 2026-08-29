@@ -294,3 +294,6 @@ body {
 
 .hidden { display: none !important; }
 .muted { color: var(--muted); }
+/* session cost badge + YOLO nudge card */
+.cost-badge { font-size: 11px; opacity: .65; margin-left: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.approval.yolo .q { font-size: 12.5px; }
