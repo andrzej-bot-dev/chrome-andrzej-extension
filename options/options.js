@@ -61,7 +61,7 @@ const AUTO_FIELDS = [
   { id: "a-maxtok", num: true, clamp: [256, 128000, 8192], key: "directMaxTokens" },
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
 ];
-const AUTO_CHECKS = ["a-screenshots", "a-debug"]; // {checked} -> same-named keys
+const AUTO_CHECKS = ["a-screenshots"]; // {checked} -> same-named keys
 
 function collectPatch() {
   const patch = {};
@@ -79,7 +79,6 @@ function collectPatch() {
   }
   // Checkbox fields (explicit keys — clearer than a mapping loop)
   if ($("a-screenshots")) patch.allowScreenshots = $("a-screenshots").checked;
-  if ($("a-debug")) patch.debug = $("a-debug").checked;
 
   const providerKeys = {}, providerModels = {}, providerBaseUrls = {};
   for (const p of PROVIDER_PRESETS) {
@@ -368,7 +367,6 @@ async function init() {
   $("a-maxsteps").value = s.maxSteps;
   $("a-maxtok").value = s.directMaxTokens;
   $("a-screenshots").checked = s.allowScreenshots;
-  $("a-debug").checked = s.debug;
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
 
   STORED_KEYS = { ...(s.providerKeys || {}) };

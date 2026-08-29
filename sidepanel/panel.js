@@ -426,15 +426,6 @@ function renderHistory(items) {
   }
 }
 
-function debugLine(line) {
-  const pane = $("debug-pane");
-  pane.classList.remove("hidden");
-  const log = $("debug-log");
-  log.textContent += line + "\n";
-  if (log.textContent.length > 60000) log.textContent = log.textContent.slice(-40000);
-  log.scrollTop = log.scrollHeight;
-}
-
 // ---------------------------------------------------------------- port to SW
 
 function send(msg) {
@@ -446,7 +437,6 @@ function onMessage(msg) {
     case "state": {
       currentModel = msg.currentModel || "";
       assistantName = msg.assistantName || msg.currentModel || "assistant";
-      $("debug-pane").classList.toggle("hidden", !msg.debug);
       renderTranscript(msg.transcript);
       setConnState(msg.conn?.state || "offline", msg.conn?.reason || "");
       setWorking(msg.working, `working…`);
@@ -481,7 +471,6 @@ function onMessage(msg) {
     case "history": renderHistory(msg.items); break;
     case "reset": renderTranscript(msg.transcript || []); break;
     case "prefill": $("input").value = msg.text; autoGrow(); $("input").focus(); break;
-    case "debug": debugLine(msg.line); break;
     case "cost": setCostBadge(msg); break;
     case "yolo-nudge": addYoloCard(msg.origin); break;
   }

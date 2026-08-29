@@ -108,10 +108,6 @@ function getBackend() {
 function buildDirect() {
   const gw = new DirectBackend({
     getSettings,
-    debug: (dir, frame) => {
-      if (!settings.debug) return;
-      broadcastAll({ t: "debug", line: `${dir} ${typeof frame === "string" ? frame : JSON.stringify(frame)}`.slice(0, 1500) });
-    },
   });
   gw.addEventListener("status", (e) => {
     if (settings.backendMode !== "direct") return;
@@ -139,10 +135,6 @@ function buildGateway() {
     urls: [settings.gatewayUrl, settings.gatewayUrlRemote].filter(Boolean),
     token: settings.gatewayToken,
     displayName: `Chrome — ${settings.assistantName}`,
-    debug: (dir, frame) => {
-      if (!settings.debug) return;
-      broadcastAll({ t: "debug", line: `${dir} ${typeof frame === "string" ? frame : JSON.stringify(frame)}`.slice(0, 1500) });
-    },
   });
   gw.addEventListener("status", (e) => {
     if (settings.backendMode !== "openclaw") return;
@@ -322,7 +314,7 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
   const keys = ["gatewayUrl", "gatewayUrlRemote", "gatewayToken", "assistantName",
-    "actionMode", "maxSteps", "allowScreenshots", "debug", "allowedSites",
+    "actionMode", "maxSteps", "allowScreenshots", "allowedSites",
     "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit"];
   if (!keys.some((k) => k in changes)) return;
   settings = await loadSettings();
