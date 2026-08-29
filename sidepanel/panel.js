@@ -257,7 +257,7 @@ function setConnState(state, detail = "") {
   const dot = $("conn-dot");
   const dotClass = state === "online" ? "online" : state === "offline" ? "offline" : "connecting";
   dot.className = "dot " + dotClass;
-  dot.title = state === "online" ? `Connected to OpenClaw${detail ? " — " + detail : ""}`
+  dot.title = state === "online" ? `Connected${detail ? " — " + detail : ""}`
     : state === "pairing" ? "Waiting for device approval"
     : state === "connecting" ? "Connecting…"
     : `Disconnected${detail ? ": " + detail : ""}`;
@@ -265,7 +265,7 @@ function setConnState(state, detail = "") {
   $("offline-hint").classList.toggle("hidden", !showHint);
   if (showHint) {
     $("offline-hint").querySelector("b").textContent =
-      state === "pairing" ? "Pair this device with OpenClaw." : "No connection to OpenClaw.";
+      state === "pairing" ? "Waiting for device approval." : "No provider connection.";
     $("offline-reason").textContent = detail || "";
   }
 }

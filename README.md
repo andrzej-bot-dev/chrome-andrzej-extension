@@ -1,7 +1,11 @@
-# 🦞 Andrzej — OpenClaw for Chrome
+# 🦞 Andrzej — AI Automation for Chrome
 
-A Chrome extension that works like **Claude in Chrome**, but instead of Claude it
-talks to **your own OpenClaw** (e.g. on a Raspberry Pi in your local network).
+A Chrome side-panel agent that works like **Claude in Chrome** — but with **any
+LLM via API**: OpenRouter (one key, every model) or a direct provider key.
+
+> **Note:** the OpenClaw gateway backend is parked for now — direct LLM API
+> only. The gateway code stays in the tree (`lib/gateway.js`, dormant); it will
+> return later.
 
 - 🗂️ **session = tab group, like in Claude in Chrome**: clicking the icon on a tab creates
   an orange 🦞 group with a separate conversation; drag tabs into the group to
@@ -9,7 +13,7 @@ talks to **your own OpenClaw** (e.g. on a Raspberry Pi in your local network).
 - 💬 conversation in a side panel, streaming responses, chat history
 - 🖱️ browser actions: clicking, typing text, forms, scrolling,
   navigation, opening tabs, reading pages, screenshots
-- 🧠 model selection from your gateway's model list (`/model` per session)
+- 🧠 model selection with fuzzy search (any provider you've added a key for)
 - 🛡️ permission model like in Claude in Chrome: asks before each action by default,
   per-site autopilot can be enabled ("Always on this site"); sensitive actions
   (payments, passwords, sending, deleting) always require confirmation

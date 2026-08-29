@@ -36,6 +36,13 @@ let settingsReady = loadSettings().then(async (s) => {
     if (!cur || cur <= 200) patch.maxSteps = 400;
     try { await saveSettings(patch); settings = { ...settings, ...patch }; } catch { /* storage unavailable */ }
   }
+  // Third migration: park the OpenClaw gateway backend — the extension is a
+  // generic AI-automation plugin for now (direct LLM API only). The gateway
+  // code stays in the tree, dormant; flip backendMode back to re-enable.
+  if (!s._parkedOpenClawV1) {
+    const patch = { _parkedOpenClawV1: true, backendMode: "direct" };
+    try { await saveSettings(patch); settings = { ...settings, ...patch }; } catch { /* storage unavailable */ }
+  }
 });
 const getSettings = () => settings;
 
@@ -211,11 +218,6 @@ async function buildCatalog() {
 
   const groupsOut = [];
 
-  if (s.gatewayUrl || s.gatewayUrlRemote) {
-    let models = [];
-    if (s.backendMode === "openclaw" && gateway?.connected) { try { models = await gateway.listModels(); } catch { /* offline */ } }
-    groupsOut.push({ key: "openclaw", label: "OpenClaw 🦞", models: models.map((m) => ({ id: m.id, label: m.alias || m.name || m.id })) });
-  }
   for (const p of PROVIDER_PRESETS) {
     if (!s.providerKeys?.[p.id]) continue;
     let models = [];
@@ -234,9 +236,7 @@ async function buildCatalog() {
     groupsOut.push({ key: `direct:${p.id}`, label: p.label, models });
   }
 
-  let active = s.backendMode === "openclaw"
-    ? { group: "openclaw", model: s.selectedModel || "" }
-    : { group: `direct:${s.directProvider}`, model: s.directModel || s.providerModels?.[s.directProvider] || "" };
+  let active = { group: `direct:${s.directProvider}`, model: s.directModel || s.providerModels?.[s.directProvider] || "" };
 
   // Auto-select last used model if none chosen, or first available model
   if (!active.model) {

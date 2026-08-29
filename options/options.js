@@ -2,7 +2,6 @@
 // after you stop typing (debounced). Model lists are searchable comboboxes —
 // plain <select> doesn't scale to OpenRouter's 300+ models.
 import { loadSettings, saveSettings } from "../lib/settings.js";
-import { OpenClawGateway } from "../lib/gateway.js";
 import { DirectBackend } from "../lib/direct.js";
 import { PROVIDER_PRESETS } from "../lib/providers.js";
 import { brandSvg } from "../lib/brandicons.js";
@@ -56,9 +55,6 @@ function statusFlash(text, ok = true) {
 // ---------------------------------------------------------------- auto-save
 
 const AUTO_FIELDS = [
-  { id: "gw-url", pick: (v) => ["gatewayUrl", v.trim().replace(/\/+$/, "")] },
-  { id: "gw-url-remote", pick: (v) => ["gatewayUrlRemote", v.trim().replace(/\/+$/, "")] },
-  { id: "gw-token", pick: (v) => ["gatewayToken", v.trim()] },
   { id: "a-name", pick: (v) => ["assistantName", v.trim() || "Andrzej"] },
   { id: "a-mode", pick: (v) => ["actionMode", v] },
   { id: "a-maxsteps", num: true, clamp: [1, 1000, 200], key: "maxSteps" },
@@ -366,20 +362,7 @@ async function fetchModels(pid) {
 async function init() {
   wireTabs();
 
-  const origin = `chrome-extension://${chrome.runtime.id}`;
-  $("ext-origin").value = origin;
-  $("ext-config").value = JSON.stringify({
-    gateway: {
-      bind: "lan",
-      auth: { mode: "token", token: "YOUR_LONG_RANDOM_TOKEN" },
-      controlUi: { allowedOrigins: [origin] },
-    },
-  }, null, 2);
-
   const s = await loadSettings();
-  $("gw-url").value = s.gatewayUrl;
-  $("gw-url-remote").value = s.gatewayUrlRemote;
-  $("gw-token").value = s.gatewayToken;
   $("a-name").value = s.assistantName;
   $("a-mode").value = s.actionMode;
   $("a-maxsteps").value = s.maxSteps;
@@ -403,36 +386,5 @@ async function init() {
   document.querySelectorAll(".prov-test").forEach((b) =>
     b.addEventListener("click", () => fetchModels(b.dataset.id)));
 }
-
-// ---------------------------------------------------------------- gateway test
-
-$("btn-test").addEventListener("click", async () => {
-  const out = $("test-result");
-  out.className = "";
-  out.textContent = "Connecting…";
-  const gw = new OpenClawGateway({
-    urls: [$("gw-url").value.trim(), $("gw-url-remote").value.trim()].filter(Boolean),
-    token: $("gw-token").value.trim(),
-  });
-  try {
-    const hello = await gw.connect({ timeoutMs: 8000 });
-    let modelsInfo = "";
-    try {
-      const models = await gw.listModels();
-      modelsInfo = models?.length
-        ? `\nModels (${models.length}): ${models.slice(0, 8).map(m => m.id || m).join(", ")}${models.length > 8 ? "…" : ""}`
-        : "\n(model list unavailable)";
-    } catch (e) {
-      modelsInfo = `\n(couldn't fetch models: ${e.message})`;
-    }
-    out.className = "ok";
-    out.textContent = `Connected ✓  ${hello?.serverInfo || ""}\nAddress: ${hello?.url || ""}${modelsInfo}`;
-  } catch (e) {
-    out.className = "err";
-    out.textContent = `Connection error: ${e.message}\n\nCheck:\n• gateway is listening on LAN (not just loopback)\n• address/port and token\n• README → "Raspberry Pi configuration" section`;
-  } finally {
-    gw.close();
-  }
-});
 
 init();
