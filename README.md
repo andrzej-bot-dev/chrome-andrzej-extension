@@ -62,13 +62,30 @@ If you want to use OpenClaw — section 2. If direct mode is enough
 
 In ⚙︎ Settings open the **"🔑 Models & keys"** tab:
 
-1. For your chosen provider (Claude, ChatGPT, Gemini, DeepSeek, Z.ai, Qwen, Kimi —
-   each has its own logo) click **"where to get a key ↗"**, generate an API key
-   and paste it into the field.
-2. Click **"Fetch models"** — the extension will pull the current model list
-   using your key and populate the dropdown (no need to type names).
-3. Select a model from the list and **Save**. The same model will be suggested in the panel.
-4. In the panel, in the model dropdown, switch to that provider's group.
+Two ways to connect models:
+
+**OpenRouter (recommended)** — one key gives you every vendor's models
+(Claude, GPT, Gemini, GLM, DeepSeek, Kimi, Qwen, …) with a single unified bill:
+1. Click **"get a key ↗"** in the OpenRouter card, generate a key, paste it, **Save**.
+2. The model list loads automatically (it's a public catalog — it works even
+   without a key, so you can browse before committing). For each model you'll see
+   context length, price per 1M tokens and a 👁 vision badge.
+
+**Direct provider keys (optional)** — no middleman, one key per provider.
+Supported presets: Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google),
+DeepSeek, Z.ai (GLM), Qwen (Alibaba), Kimi (Moonshot). Paste a key — the model
+list auto-fetches, pick a model and **Save**.
+
+Settings **save automatically** — no Save button; everything persists a moment
+after you stop typing. Model pickers are **searchable comboboxes** — type a few
+letters, pick with ↑↓ + Enter or click; each result shows live pricing
+($/M in·out), context length and a 👁 vision badge. The side panel's model
+selector gets a filter box when the catalog is large (40+ models).
+Each provider shows a live key badge: `no key` / `✓ key saved`. Keys can be
+revealed with the 👁 button.
+
+The last fetched model list is cached locally, so the panel's model dropdown
+shows all your providers' catalogs — not just the active one.
 
 API addresses and format (OpenAI-/Anthropic-compatible) are in the presets — you don't need
 to enter them. If a provider changes their endpoint, the address can be overridden in "Advanced".
@@ -262,7 +279,44 @@ header is simply `/model <id>` for the current session.
 
 `snapshot` (page element map with refs e1, e2…), `get_text`,
 `screenshot`, `click`, `fill`, `press`, `select_option`, `scroll`, `find`,
-`navigate`, `back`, `new_tab`, `wait_for`, `wait`, `tab_info`.
+`navigate`, `back`, `new_tab`, `wait_for`, `wait`, `tab_info`,
+`spawn_workers` (parallel sub-workers — see below; aliases: `fan_out`, `parallel`,
+`map_tasks`).
+
+### Parallel fan-out (orchestration of multiple LLM sessions)
+
+The agent can delegate independent tasks to **parallel sub-workers**, each in its
+own tab with its own LLM session. This turns sequential O(N) work into parallel O(1):
+
+```
+User: "for every product in my cart, find a cheaper alternative"
+
+Planner (main session, strong model):
+  1. snapshot cart → extract N products
+  2. {"tool":"spawn_workers","subtasks":[
+       {"goal":"find cheaper alternative for: Red Shirt M (249kr)","url":"…"},
+       {"goal":"find cheaper alternative for: Blue Jeans L (499kr)","url":"…"},
+       …
+     ],"concurrency":4,"result_schema":{"found":"bool","title":"string","price":"number","currency":"string","url":"string"}}
+  3. each task → background tab + BrowserWorker (cheaper model, stateless),
+     concurrency-capped (default 4, max 6; up to 20 sub-tasks)
+  4. planner receives ONE aggregated report with an entry per sub-task
+  5. synthesizes: "Here are alternatives for 3 of your 5 items…"
+```
+
+- **Thinking vs navigation split**: the planner (strong model) holds the high-level
+  plan and synthesizes results; workers (cheaper model) handle DOM navigation and
+  return compressed or JSON-structured reports — the planner's context stays clean (no DOM noise).
+- **Tab + chip = progress view**: each worker gets its own background tab in the
+  group (plus a per-task chip in the panel). Worker tabs are closed automatically
+  after the fan-out completes.
+- **Workers are read-only researchers**: navigation and reads run autonomously;
+  sensitive actions (purchase, checkout, pay, credentials, delete) are denied —
+  the planner performs those itself, sequentially, after aggregating.
+- **Structured results**: pass `result_schema` (or per-subtask `schema`) and each
+  worker returns strict JSON, making aggregation reliable.
+- Requires a **selected direct provider with an API key** for workers (they use
+  DirectBackend, not the OpenClaw gateway). Configure in ⚙ Settings → Models & keys.
 
 ## 5. Security
 
@@ -307,7 +361,11 @@ For diagnostics, enable "debug panel" in options — it shows raw WS frames
 - A screenshot is sent to the agent only if the model in OpenClaw accepts images
   (otherwise the extension falls back to a text snapshot).
 - One action per agent step (intentionally — like in Claude in Chrome, you see
-  each step and can abort).
+  each step and can abort). Fan-out is the exception: it spawns parallel workers
+  that each act autonomously in their own tabs.
+- Fan-out requires a selected direct provider with an API key (workers use
+  DirectBackend, not the OpenClaw gateway). If you're in OpenClaw mode, pick a
+  provider in ⚙ Settings → Models & keys for fan-out to work.
 
 ## 8. Code structure
 
@@ -322,6 +380,8 @@ lib/providers.js       — provider presets (addresses, format, models, key link
 lib/brandicons.js      — provider logos as inline SVG (options page)
 lib/device.js          — Ed25519 device identity (OpenClaw pairing)
 lib/agent.js           — agent loop + ```browser block protocol
+lib/agent/context.js   — context economy: marked sections, snapshot diffs, safe JSON, compaction helpers
+lib/worker.js          — stateless sub-agent (browser DOM heavy lifting, structured reports)
 lib/tools.js           — tool executor within a tab group
 lib/settings.js        — settings (chrome.storage)
 sidepanel/panel.*      — thin chat view (Port to service worker)

@@ -63,16 +63,44 @@
     .prov-head .brand-ico { flex: 0 0 auto; }
     .prov-head .pname { font-weight: 700; font-size: 13.5px; }
     .prov-head .pfmt { font-weight: 400; color: var(--muted); font-size: 11px; margin-left: auto; }
+    .key-badge { font-size: 11px; font-weight: 700; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+    .key-badge.set { color: #4fc06a; background: rgba(79,192,106,.13); }
+    .key-badge.dirty { color: #d9a03c; background: rgba(217,160,60,.14); }
+    .key-badge.none { color: var(--muted); background: var(--bg2); }
+    .eye { padding: 7px 11px; font-size: 12px; line-height: 1; }
     .prov-line { display: flex; gap: 8px; align-items: center; }
     .prov-line input, .prov-line select { flex: 1; min-width: 0; }
     .prov-test { padding: 7px 12px; font-size: 12px; white-space: nowrap; }
     .prov-key { color: var(--accent); font-size: 12px; white-space: nowrap; text-decoration: none; }
     .prov-model { margin-top: 8px; }
     .prov-model select:disabled { opacity: .5; }
+    .model-meta { font-size: 12px; color: var(--muted); margin-top: 5px; min-height: 15px; }
     .prov-result { font-size: 12px; margin-top: 5px; min-height: 14px; word-break: break-word; }
     .prov-result.ok { color: #4fc06a; } .prov-result.err { color: #e05252; }
+    /* Searchable model combobox (replaces plain <select> — 300+ models need search) */
+    .model-box { position: relative; }
+    .model-box input { width: 100%; }
+    .model-pop {
+      position: absolute; top: calc(100% + 4px); left: 0; right: 84px; z-index: 40;
+      max-height: 270px; overflow-y: auto; background: var(--bg3);
+      border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 10px 28px rgba(0,0,0,.35);
+      display: none;
+    }
+    .model-pop.open { display: block; }
+    .model-item { padding: 7px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+    .model-item.active { background: var(--bg2); }
+    .model-item.picked { box-shadow: inset 2px 0 0 var(--accent); }
+    .model-item .mname { font-size: 12.5px; font-weight: 600; }
+    .model-item .mmeta { font-size: 11px; color: var(--muted); }
+    .model-empty { padding: 10px 12px; font-size: 12px; color: var(--muted); }
     #provider-urls > div { margin-bottom: 8px; }
     details summary { margin-top: 8px; }
+    /* OpenRouter featured card + section divider */
+    .or-pitch { background: var(--bg3); border: 1px solid var(--border); border-left: 3px solid #6562FF; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; }
+    .or-pitch .hint { display: block; margin-top: 3px; }
+    #or-body .prov-row { border-color: rgba(101,98,255,.45); }
+    .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 20px 0 12px; }
+    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
   </style>
 </head>
 <body>
@@ -88,11 +116,23 @@
   <!-- ================= TAB: MODELS & KEYS ================= -->
   <section id="tab-models" class="tab-pane active">
     <fieldset>
-      <legend>LLM providers — add a key, pick a model</legend>
-      <p class="hint" style="margin-top:0">Enter a provider's API key — the address and format are pre-configured. Click <b>"Fetch models"</b> to pull the current list and select a model from the dropdown (no need to type names). Keys are stored locally in this browser.</p>
+      <legend>Models &amp; API keys</legend>
+      <p class="hint" style="margin-top:0">Everything saves automatically. Keys are stored locally in this browser. Addresses and formats are pre-configured — paste a key, pick a model, done.</p>
+
+      <div class="or-pitch">
+        <b>One key, every model.</b> OpenRouter is a broker for all vendors — Claude, GPT, Gemini, GLM, DeepSeek, Kimi, Qwen… — with one unified bill. Cheapest setup: a single key here.
+        <span class="hint">The model catalog below is public — it loads even before you add a key.</span>
+      </div>
+      <div id="or-body"></div>
+
+      <div class="divider"><span>or connect providers directly — one key each, no middleman</span></div>
+
       <div id="providers"></div>
       <label for="a-maxtok">Response token limit (direct mode)</label>
       <input type="number" id="a-maxtok" min="256" max="128000" step="256">
+      <label for="a-maxctx">Context window override (tokens)</label>
+      <input type="number" id="a-maxctx" min="0" max="1000000" step="1000">
+      <div class="hint">0 = auto (per provider). When the context nears this limit, the agent compacts old tool results into a task recap instead of failing (direct mode).</div>
       <details style="margin-top:12px">
         <summary class="hint" style="cursor:pointer">Advanced: override API addresses</summary>
         <p class="hint">Leave empty to use defaults. Change only if a provider has changed their endpoint.</p>
@@ -160,7 +200,7 @@
     </fieldset>
   </section>
 
-  <p><button id="btn-save" type="button">Save</button><span id="status"></span></p>
+  <p class="hint">✨ All changes save automatically. <span id="status"></span></p>
 
   <script type="module" src="options.js"></script>
 </body>
