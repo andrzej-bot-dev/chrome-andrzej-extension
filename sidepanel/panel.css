@@ -263,13 +263,6 @@ body {
 .hist-item .del { float: right; color: var(--muted); }
 
 /* ---------- debug ---------- */
-#debug-pane {
-  flex: 0 0 auto; border-top: 1px solid var(--border); background: #101013;
-  color: #9adf9a; font-family: var(--mono); font-size: 10.5px; max-height: 180px;
-  overflow: hidden; display: flex; flex-direction: column;
-}
-#debug-pane summary { padding: 4px 10px; cursor: pointer; color: var(--muted); font-family: var(--font); }
-#debug-log { overflow-y: auto; padding: 4px 10px; white-space: pre-wrap; word-break: break-all; max-height: 150px; }
 
 /* ---------- error modal ---------- */
 .modal-overlay {
