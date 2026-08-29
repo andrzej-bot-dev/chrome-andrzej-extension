@@ -315,7 +315,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
   const keys = ["gatewayUrl", "gatewayUrlRemote", "gatewayToken", "assistantName",
     "actionMode", "maxSteps", "allowScreenshots", "allowedSites",
-    "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit"];
+    "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit", "modelThinking"];
   if (!keys.some((k) => k in changes)) return;
   settings = await loadSettings();
   groups.assistantName = settings.assistantName;

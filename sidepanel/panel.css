@@ -77,6 +77,24 @@ body {
   background: var(--bg2); border: 1px solid var(--border); border-radius: 9px;
   box-shadow: 0 10px 28px rgba(0,0,0,.4); overflow: hidden;
 }
+
+/* Thinking-effort picker (per model) */
+.think-box { position: relative; }
+#think-btn { font-size: 14px; }
+#think-btn.on { color: var(--accent); }
+#think-btn:disabled { opacity: .35; cursor: not-allowed; }
+#think-btn:disabled:hover { background: none; color: var(--muted); }
+#think-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 100;
+  width: 220px; padding: 10px 12px 8px;
+  background: var(--bg2); border: 1px solid var(--border); border-radius: 9px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.4);
+}
+.think-title { font-size: 12px; font-weight: 600; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#think-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.think-ticks { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted); margin-top: 2px; }
+.think-val { font-size: 11.5px; margin-top: 6px; }
+.think-hint { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
 #model-search {
   margin: 8px; padding: 6px 9px; font-size: 12.5px; background: var(--bg3); color: var(--fg);
   border: 1px solid var(--border); border-radius: 6px; outline: none;

@@ -23,6 +23,16 @@
           <div id="model-list"></div>
         </div>
       </div>
+      <div class="think-box">
+        <button id="think-btn" class="icon-btn" type="button" title="Thinking effort (per model)">🧠</button>
+        <div id="think-pop" class="hidden">
+          <div class="think-title">🧠 Thinking — <span id="think-model">—</span></div>
+          <input id="think-slider" type="range" min="0" max="4" step="1" value="0">
+          <div class="think-ticks"><span>auto</span><span>off</span><span>low</span><span>med</span><span>high</span></div>
+          <div class="think-val" id="think-val">auto</div>
+          <div class="think-hint" id="think-hint">Per model · auto = provider default</div>
+        </div>
+      </div>
       <button id="btn-new" class="icon-btn" title="New conversation">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
       </button>

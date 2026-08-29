@@ -358,6 +358,7 @@ function setCatalog({ groups, active }) {
     $("model-btn").title = "Select model / provider";
     closeModelPop();
     updateSendState();
+    updateThinkUI();
     return;
   }
   // Resolve the effective selection: the saved one if still valid, else the first available
@@ -385,6 +386,7 @@ function applyModelSelection(groupKey, modelId, { notify = true } = {}) {
   $("model-btn").textContent = modelSelected ? currentModel : "Choose model…";
   $("model-btn").title = modelSelected ? `${groupLabel(groupKey)} · ${modelId}` : "Select model / provider";
   updateSendState();
+  updateThinkUI();
   if (notify) {
     lastAppliedModel = `${groupKey}::${modelId}`;
     send({ t: "select-backend", group: groupKey, model: modelId });
@@ -450,6 +452,55 @@ function fuzzyMatch(text, q) {
   if (!q) return true;
   const h = text.toLowerCase();
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((t) => h.includes(t));
+}
+
+// ---- thinking effort (per model) ----
+// 🧠 slider: auto | off | low | medium | high. Stored per model in
+// chrome.storage (modelThinking) and read by DirectBackend on EVERY request —
+// a change applies to the very next LLM call, no reload or restart needed.
+const THINK_LEVELS = ["auto", "off", "low", "medium", "high"];
+const THINK_DESC = {
+  auto: "auto — provider default",
+  off: "off — no thinking tokens (fastest)",
+  low: "low — short reasoning",
+  medium: "medium — normal reasoning",
+  high: "high — deep reasoning (slowest)",
+};
+
+function thinkKey() {
+  if (!currentSel.group.startsWith("direct:") || !currentSel.model) return "";
+  return `${currentSel.group.slice(7)}::${currentSel.model}`;
+}
+
+// Single cached map per panel session — the slider is the only writer, so a
+// cache avoids read-modify-write races when sliding fast across stops.
+let thinkMapCache = null;
+async function getThinkingMap() {
+  if (!thinkMapCache) {
+    const { modelThinking = {} } = await chrome.storage.local.get("modelThinking");
+    thinkMapCache = modelThinking;
+  }
+  return thinkMapCache;
+}
+
+async function updateThinkUI() {
+  const key = thinkKey();
+  const btn = $("think-btn");
+  btn.disabled = !key;
+  $("think-model").textContent = currentSel.model ? shortName(currentSel.model) : "—";
+  if (!key) {
+    $("think-slider").value = 0;
+    $("think-val").textContent = THINK_DESC.auto;
+    $("think-hint").textContent = "Gateway mode — thinking is set in OpenClaw";
+    btn.classList.remove("on");
+    return;
+  }
+  const map = await getThinkingMap();
+  const level = map[key] && THINK_LEVELS.includes(map[key]) ? map[key] : "auto";
+  $("think-slider").value = THINK_LEVELS.indexOf(level);
+  $("think-val").textContent = THINK_DESC[level];
+  $("think-hint").textContent = `Applies to ${shortName(currentSel.model)} only`;
+  btn.classList.toggle("on", level !== "auto");
 }
 
 function updateSendState() {
@@ -581,6 +632,10 @@ $("input").addEventListener("input", autoGrow);
 // Escape closes modals/panes first, then clears input
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
+    if (!$("think-pop").classList.contains("hidden")) {
+      $("think-pop").classList.add("hidden");
+      return;
+    }
     if (!$("error-modal").classList.contains("hidden")) {
       $("error-modal").classList.add("hidden");
       return;
@@ -631,6 +686,28 @@ $("model-list").addEventListener("click", (e) => {
 document.addEventListener("click", (e) => {
   const box = document.querySelector(".model-box");
   if (!box?.contains(e.target)) closeModelPop();
+});
+$("think-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if ($("think-btn").disabled) return;
+  const pop = $("think-pop");
+  if (pop.classList.contains("hidden")) { pop.classList.remove("hidden"); updateThinkUI(); }
+  else pop.classList.add("hidden");
+});
+$("think-slider").addEventListener("input", async (e) => {
+  const key = thinkKey();
+  if (!key) return;
+  const level = THINK_LEVELS[Number(e.target.value)] || "auto";
+  $("think-val").textContent = THINK_DESC[level];
+  $("think-hint").textContent = `Applies to ${shortName(currentSel.model)} only`;
+  $("think-btn").classList.toggle("on", level !== "auto");
+  const map = await getThinkingMap();
+  if (level === "auto") delete map[key]; else map[key] = level;
+  await chrome.storage.local.set({ modelThinking: map });
+});
+document.addEventListener("click", (e) => {
+  const box = document.querySelector(".think-box");
+  if (!box?.contains(e.target)) $("think-pop").classList.add("hidden");
 });
 $("site-allow").addEventListener("change", (e) => send({ t: "site-toggle", allowed: e.target.checked }));
 $("btn-history").addEventListener("click", () => {
