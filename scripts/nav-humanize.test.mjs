@@ -15,11 +15,12 @@ import assert from "node:assert/strict";
 globalThis.chrome = { debugger: { onDetach: { addListener() {} }, onEvent: { addListener() {} } } };
 
 const { BrowserTools } = await import("../lib/tools.js");
+const { CDPController } = await import("../lib/cdp.js");
 const { extractSource } = await import("../lib/cdp/injected.js");
 
 let pass = 0, fail = 0;
-function check(name, fn) {
-  try { fn(); pass++; console.log(`  ok — ${name}`); }
+async function check(name, fn) {
+  try { await fn(); pass++; console.log(`  ok — ${name}`); }
   catch (e) { fail++; console.error(`  FAIL — ${name}\n    ${e.message}`); }
 }
 
@@ -35,7 +36,7 @@ function fakeTools({ taskGoal = "" } = {}) {
 // ---------------------------------------------------------------------------
 console.log("sameSiteNavGuard: (a) same-site deep-link is refused");
 {
-  check("deep link on the SAME site the model harvested itself is blocked", () => {
+  await check("deep link on the SAME site the model harvested itself is blocked", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
     assert.ok(res && res.ok === false, "expected a refusal object");
@@ -43,7 +44,7 @@ console.log("sameSiteNavGuard: (a) same-site deep-link is refused");
     assert.match(res.error, /"back"/);
   });
 
-  check("subdomain-to-subdomain on the same registrable domain is also blocked", () => {
+  await check("subdomain-to-subdomain on the same registrable domain is also blocked", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("https://www.example.com/search", "https://shop.example.com/deep/path");
     assert.ok(res && res.ok === false);
@@ -52,13 +53,13 @@ console.log("sameSiteNavGuard: (a) same-site deep-link is refused");
 
 console.log("sameSiteNavGuard: (b) same-site ROOT navigate is allowed");
 {
-  check("bare site root (typing the domain) is NOT blocked", () => {
+  await check("bare site root (typing the domain) is NOT blocked", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/item/123456.html", "https://www.aliexpress.com/");
     assert.equal(res, null);
   });
 
-  check("root with no trailing slash normalizes the same way (new URL adds it)", () => {
+  await check("root with no trailing slash normalizes the same way (new URL adds it)", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/item/123456.html", "https://www.aliexpress.com");
     assert.equal(res, null);
@@ -67,19 +68,19 @@ console.log("sameSiteNavGuard: (b) same-site ROOT navigate is allowed");
 
 console.log("sameSiteNavGuard: (c) cross-site navigate is allowed");
 {
-  check("a different registrable domain is never blocked", () => {
+  await check("a different registrable domain is never blocked", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.amazon.com/");
     assert.equal(res, null);
   });
 
-  check("leaving a blank/new tab is always allowed", () => {
+  await check("leaving a blank/new tab is always allowed", () => {
     const t = fakeTools();
     const res = t.sameSiteNavGuard("about:blank", "https://www.aliexpress.com/item/123456.html");
     assert.equal(res, null);
   });
 
-  check("a deep-link that was given verbatim in the task goal is allowed", () => {
+  await check("a deep-link that was given verbatim in the task goal is allowed", () => {
     const t = fakeTools({ taskGoal: "Buy this exact product: https://www.aliexpress.com/item/123456.html please" });
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
     assert.equal(res, null);
@@ -259,7 +260,7 @@ function runExtract(kind) {
 
 console.log("extract: (e) each kind returns shape-valid data on a static HTML fixture");
 {
-  check("json_ld: parses the valid block, skips the malformed one", () => {
+  await check("json_ld: parses the valid block, skips the malformed one", () => {
     const res = runExtract("json_ld");
     assert.equal(res.ok, true);
     assert.equal(res.kind, "json_ld");
@@ -268,13 +269,13 @@ console.log("extract: (e) each kind returns shape-valid data on a static HTML fi
     assert.equal(res.data[0].name, "Widget");
   });
 
-  check("next_data: parses __NEXT_DATA__ JSON", () => {
+  await check("next_data: parses __NEXT_DATA__ JSON", () => {
     const res = runExtract("next_data");
     assert.equal(res.ok, true);
     assert.equal(res.data.props.pageProps.foo, "bar");
   });
 
-  check("meta: title/canonical/description/og/h1", () => {
+  await check("meta: title/canonical/description/og/h1", () => {
     const res = runExtract("meta");
     assert.equal(res.ok, true);
     assert.equal(res.data.title, "Fixture Page");
@@ -284,7 +285,7 @@ console.log("extract: (e) each kind returns shape-valid data on a static HTML fi
     assert.deepEqual(res.data.h1, ["Main Heading", "Second Heading"]);
   });
 
-  check("links: absolute hrefs, javascript: links filtered out", () => {
+  await check("links: absolute hrefs, javascript: links filtered out", () => {
     const res = runExtract("links");
     assert.equal(res.ok, true);
     assert.ok(Array.isArray(res.data));
@@ -293,19 +294,110 @@ console.log("extract: (e) each kind returns shape-valid data on a static HTML fi
     assert.ok(res.data.some((l) => l.text === "Link A"));
   });
 
-  check("tables: rows of cell text, header row included", () => {
+  await check("tables: rows of cell text, header row included", () => {
     const res = runExtract("tables");
     assert.equal(res.ok, true);
     assert.equal(res.data.length, 1, "one table in the fixture");
     assert.deepEqual(res.data[0], [["Col1", "Col2"], ["1", "2"]]);
   });
 
-  check("text: readable body text, no markup leaking through", () => {
+  await check("text: readable body text, no markup leaking through", () => {
     const res = runExtract("text");
     assert.equal(res.ok, true);
     assert.equal(typeof res.data, "string");
     assert.ok(res.data.includes("Some readable paragraph text."));
     assert.ok(!res.data.includes("<p>"));
+  });
+}
+
+console.log("fillByRef: (f) humanized clear-and-type — no synthetic value writes, no synthetic 'change'");
+{
+  /** A real CDPController (via its prototype) with the browser/debugger
+   *  surface stubbed out and every `send()` call recorded, so assertions can
+   *  check WHAT was dispatched (clicks, keystrokes, eval) and in what order —
+   *  without a real Chrome tab. `hasContent`/`focused` drive the one
+   *  Runtime.evaluate state-check fillByRef makes before deciding whether to
+   *  clear. */
+  function fakeCdp({ hasContent = false, focused = true, editable = true, mac = false } = {}) {
+    const c = Object.create(CDPController.prototype);
+    c.calls = [];
+    c.getElementCoords = async () => ({ ok: true, x: 10, y: 20, desc: 'input "q"' });
+    c.clickAtCoords = async (tabId, x, y, opts) => { c.calls.push({ fn: "clickAtCoords", x, y, opts }); };
+    c.flashActionType = () => { c.calls.push({ fn: "flashActionType" }); };
+    c.humanType = async (tabId, text) => { c.calls.push({ fn: "humanType", text }); };
+    c.send = async (tabId, method, params) => {
+      c.calls.push({ fn: "send", method, params });
+      if (method === "Runtime.evaluate") return { result: { value: { ok: true, focused, editable, hasContent, mac } } };
+      return {};
+    };
+    c.pressKey = async (tabId, key) => { c.calls.push({ fn: "pressKey", key }); return { ok: true, pressed: key }; };
+    return c;
+  }
+
+  const hasChangeEvent = (calls) => calls.some((c) =>
+    c.fn === "send" && c.method === "Runtime.evaluate" && /Event\(['"]change['"]/.test(c.params?.expression || ""));
+  const hasValueWrite = (calls) => calls.some((c) =>
+    c.fn === "send" && c.method === "Runtime.evaluate" && /\.value\s*=\s*['"]{2}|nativeInputValueSetter/.test(c.params?.expression || ""));
+  const selectAllKeyEvents = (calls) => calls.filter((c) =>
+    c.fn === "send" && c.method === "Input.dispatchKeyEvent" && (c.params?.key === "Control" || c.params?.key === "Meta" || c.params?.key === "a"));
+
+  await check("empty input: click → keystrokes, no clear, no synthetic 'change'", async () => {
+    const cdp = fakeCdp({ hasContent: false });
+    const res = await cdp.fillByRef.call(cdp, 1, "ref_1", "hello");
+    assert.equal(res.ok, true);
+    const order = cdp.calls.map((c) => c.fn);
+    assert.ok(order.indexOf("clickAtCoords") < order.indexOf("humanType"), "click must precede typing");
+    assert.equal(selectAllKeyEvents(cdp.calls).length, 0, "nothing to clear — no select-all/delete key events");
+    assert.ok(!hasChangeEvent(cdp.calls), "must never dispatch a synthetic 'change' event");
+    assert.ok(!hasValueWrite(cdp.calls), "must never write el.value directly");
+  });
+
+  await check("non-empty input with clear=true: select-all+Delete via key events, then type", async () => {
+    const cdp = fakeCdp({ hasContent: true });
+    const res = await cdp.fillByRef.call(cdp, 1, "ref_1", "hello");
+    assert.equal(res.ok, true);
+    const order = cdp.calls.map((c) => c.fn);
+    assert.ok(selectAllKeyEvents(cdp.calls).length > 0, "expected Ctrl/Cmd+A key events");
+    const pressKeyCall = cdp.calls.find((c) => c.fn === "pressKey");
+    assert.equal(pressKeyCall?.key, "delete", "clear ends with a Delete key press, not a value write");
+    const lastSelectAllIdx = order.lastIndexOf("pressKey");
+    assert.ok(lastSelectAllIdx < order.indexOf("humanType"), "clearing must happen before typing");
+    assert.ok(!hasValueWrite(cdp.calls), "must never write el.value directly, even when clearing");
+    assert.ok(!hasChangeEvent(cdp.calls), "must never dispatch a synthetic 'change' event");
+  });
+
+  await check("non-empty input with clear=false: no key-based clear, straight to typing", async () => {
+    const cdp = fakeCdp({ hasContent: true });
+    await cdp.fillByRef.call(cdp, 1, "ref_1", "hello", { clear: false });
+    assert.equal(selectAllKeyEvents(cdp.calls).length, 0, "clear:false must skip select-all/delete entirely");
+  });
+
+  await check("already-empty input with clear=true: skip clearing, no extra write/input event", () => {
+    // hasContent:false mirrors an already-empty field — selectAllAndDelete
+    // must not be reached regardless of the clear flag.
+    const cdp = fakeCdp({ hasContent: false });
+    return cdp.fillByRef.call(cdp, 1, "ref_1", "hello", { clear: true }).then(() => {
+      assert.equal(selectAllKeyEvents(cdp.calls).length, 0);
+    });
+  });
+
+  await check("selectAllAndDelete dispatches Ctrl+A (non-mac) then Delete, no value write", async () => {
+    const cdp = fakeCdp();
+    await cdp.selectAllAndDelete.call(cdp, 1, { mac: false });
+    const keyEvents = cdp.calls.filter((c) => c.fn === "send" && c.method === "Input.dispatchKeyEvent");
+    assert.ok(keyEvents.some((c) => c.params.key === "Control"), "expected a Control keydown/keyup");
+    assert.ok(keyEvents.some((c) => c.params.key === "a"), "expected the 'a' keydown/keyup");
+    assert.ok(!hasValueWrite(cdp.calls));
+    const pressKeyCall = cdp.calls.find((c) => c.fn === "pressKey");
+    assert.equal(pressKeyCall?.key, "delete");
+  });
+
+  await check("selectAllAndDelete dispatches Cmd+A on mac", async () => {
+    const cdp = fakeCdp();
+    await cdp.selectAllAndDelete.call(cdp, 1, { mac: true });
+    const keyEvents = cdp.calls.filter((c) => c.fn === "send" && c.method === "Input.dispatchKeyEvent");
+    assert.ok(keyEvents.some((c) => c.params.key === "Meta"), "expected a Meta (Cmd) keydown/keyup on mac");
+    assert.ok(!keyEvents.some((c) => c.params.key === "Control"), "must not use Control on mac");
   });
 }
 

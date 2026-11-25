@@ -61,6 +61,9 @@
     return { ok: true, clicked: describeEl(el) };
   }
 
+  // Fully-synthetic last-resort fill path (direct value write, no real keystrokes) —
+  // used only when the CDP debugger (lib/cdp.js's fillByRef, which humanizes via real
+  // clicks/select-all/typing) isn't available.
   async function doFill({ ref, selector, value = "", clear = true, pressEnter = false }) {
     const el = resolveTarget({ ref, selector });
     if (!el) return { ok: false, error: `Element not found (${ref || selector}). Take a new snapshot.` };
