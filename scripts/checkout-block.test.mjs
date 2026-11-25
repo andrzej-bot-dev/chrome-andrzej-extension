@@ -87,5 +87,27 @@ console.log("checkoutBlockFor: click/fill guard (regression — pre-existing beh
   });
 }
 
+console.log("checkoutBlockFor: new_tab guard — BLOCKER FIX, new_tab must clear the same URL check as navigate");
+{
+  await check("new_tab to a checkout-looking URL is blocked, same as navigate", async () => {
+    const ctx = fakeCtx();
+    const res = await block(ctx, "new_tab", { url: "https://shop.example.com/checkout/payment" });
+    assert.ok(res?.blocked, "expected blocked:true");
+    assert.match(res.error, /checkout\/payment/);
+  });
+
+  await check("new_tab to an ordinary URL is NOT blocked", async () => {
+    const ctx = fakeCtx();
+    const res = await block(ctx, "new_tab", { url: "https://shop.example.com/wishlist" });
+    assert.equal(res, null);
+  });
+
+  await check("new_tab checkout block is NOT applied when blockCheckout policy is off", async () => {
+    const ctx = fakeCtx({ blockCheckout: false });
+    const res = await block(ctx, "new_tab", { url: "https://shop.example.com/checkout/payment" });
+    assert.equal(res, null);
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -91,6 +91,27 @@ console.log("sameSiteNavGuard: (c) cross-site navigate is allowed");
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
     assert.equal(res, null);
   });
+
+  await check("a target under a URL explicitly named in the goal IS allowed (bounded prefix, '/'-separated)", () => {
+    const t = fakeTools({ taskGoal: "Browse aliexpress.com/item for deals" });
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
+    assert.equal(res, null);
+  });
+
+  await check("BLOCKER FIX — a numeric-id PREFIX COLLISION with a goal URL is still refused (no bare substring match)", () => {
+    // The goal names a specific item (1005006640618029); a target that merely
+    // shares the leading digits ("100500") must NOT be whitelisted just
+    // because it happens to be a textual substring of the real goal URL.
+    const t = fakeTools({ taskGoal: "Buy aliexpress.com/item/1005006640618029.html please" });
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/100500");
+    assert.ok(res && res.ok === false, "expected a refusal — this is a DIFFERENT item id, not a sub-path");
+  });
+
+  await check("BLOCKER FIX — an unrelated target that happens to be a substring of goal prose is still refused", () => {
+    const t = fakeTools({ taskGoal: "Please research aliexpress.com/item/9999 and summarize it" });
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item");
+    assert.ok(res && res.ok === false, "target is a substring of the goal text but not a named/complete URL token match");
+  });
 }
 
 console.log("sameSiteNavGuard: (c2) pinned worker lanes are exempt entirely, and scopedTo() carries taskGoal");
@@ -223,6 +244,27 @@ console.log("new_tab: (g) BLOCKER FIX — same-site deep link via new_tab is ref
     assert.equal(calls.created.length, 1, "spawnWorkerTab must create the tab even for a same-site deep link");
     assert.notEqual(tabId, undefined);
     assert.equal(t._workerTabId, undefined, "spawnWorkerTab must never hijack the group's single _workerTabId");
+  });
+}
+
+console.log("new_tab: (h) BLOCKER FIX — zero-checkout policy also applies to new_tab, not just navigate/click/fill/drag");
+{
+  await check("new_tab to a checkout-looking URL is refused via _dispatch, tab never created", async () => {
+    const t = fakeToolsForNewTab("https://shop.example.com/wishlist");
+    const calls = installTabsStub();
+    const res = await t._dispatch("new_tab", { url: "https://shop.example.com/checkout/payment" });
+    assert.equal(res.ok, false);
+    assert.ok(res.blocked, "expected blocked:true");
+    assert.match(res.error, /checkout\/payment/);
+    assert.equal(calls.created.length, 0, "the tab must never actually be created once blocked");
+  });
+
+  await check("new_tab to an ordinary URL is still allowed", async () => {
+    const t = fakeToolsForNewTab("https://shop.example.com/wishlist");
+    const calls = installTabsStub();
+    const res = await t._dispatch("new_tab", { url: "https://www.amazon.com/" });
+    assert.equal(res.ok, true);
+    assert.equal(calls.created.length, 1);
   });
 }
 
@@ -527,6 +569,60 @@ console.log("fillByRef: (f) humanized clear-and-type — no synthetic value writ
     const keyEvents = cdp.calls.filter((c) => c.fn === "send" && c.method === "Input.dispatchKeyEvent");
     assert.ok(keyEvents.some((c) => c.params.key === "Meta"), "expected a Meta (Cmd) keydown/keyup on mac");
     assert.ok(!keyEvents.some((c) => c.params.key === "Control"), "must not use Control on mac");
+  });
+}
+
+console.log("clickByRef: (i) BLOCKER FIX — same-page anchor/JS-router links skip the up-to-1500ms post-click wait");
+{
+  /** A real CDPController (via its prototype) whose Runtime.evaluate calls are
+   *  stubbed by shape (the first, link-info check, returns a fixed isLink
+   *  result; everything else — the target="_blank" strip — is a no-op). */
+  function fakeCdpForClick({ href } = {}) {
+    const c = Object.create(CDPController.prototype);
+    c.calls = [];
+    c.getElementCoords = async () => ({ ok: true, x: 10, y: 20, desc: 'a "link"' });
+    c.clickAtCoords = async () => { c.calls.push({ fn: "clickAtCoords" }); return { ok: true }; };
+    c.navigate = async (tabId, url) => { c.calls.push({ fn: "navigate", url }); return { ok: true, url, navigated: true }; };
+    c.send = async (tabId, method, params) => {
+      if (method === "Runtime.evaluate" && /isLink: true/.test(params?.expression || "")) {
+        return { result: { value: { ok: true, isLink: true, href, desc: 'a "link"' } } };
+      }
+      return { result: { value: null } };
+    };
+    return c;
+  }
+
+  await check("a same-page fragment-only anchor click skips the wait entirely (no navigate fallback, no polling delay)", async () => {
+    const beforeUrl = "https://example.com/docs/page";
+    globalThis.chrome.tabs = { get: async () => ({ url: beforeUrl }) };
+    const cdp = fakeCdpForClick({ href: "https://example.com/docs/page#section-3" });
+    const started = Date.now();
+    const res = await cdp.clickByRef.call(cdp, 1, "ref_1");
+    const elapsed = Date.now() - started;
+    assert.equal(res.ok, true);
+    assert.ok(cdp.calls.some((c) => c.fn === "clickAtCoords"), "the real click must still happen");
+    assert.ok(!cdp.calls.some((c) => c.fn === "navigate"), "must never fall back to Page.navigate for a same-page anchor");
+    assert.ok(elapsed < 500, `expected the up-to-1500ms wait to be skipped (took ${elapsed}ms)`);
+  });
+
+  await check("an identical href (no fragment at all) is also treated as same-page and skips the wait", async () => {
+    const beforeUrl = "https://example.com/docs/page";
+    globalThis.chrome.tabs = { get: async () => ({ url: beforeUrl }) };
+    const cdp = fakeCdpForClick({ href: "https://example.com/docs/page" });
+    const started = Date.now();
+    await cdp.clickByRef.call(cdp, 1, "ref_1");
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 500, `expected the up-to-1500ms wait to be skipped (took ${elapsed}ms)`);
+  });
+
+  await check("a genuinely different-page link still gets the full poll-then-fallback-navigate treatment", async () => {
+    const beforeUrl = "https://example.com/docs/page";
+    // URL never actually changes in this fake tab -> must fall back to navigate.
+    globalThis.chrome.tabs = { get: async () => ({ url: beforeUrl }) };
+    const cdp = fakeCdpForClick({ href: "https://example.com/docs/other-page" });
+    const res = await cdp.clickByRef.call(cdp, 1, "ref_1");
+    assert.ok(cdp.calls.some((c) => c.fn === "navigate"), "must still fall back to Page.navigate when the real click never moved the tab");
+    assert.equal(res.navigated, true);
   });
 }
 
