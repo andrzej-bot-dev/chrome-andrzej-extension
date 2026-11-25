@@ -1,6 +1,8 @@
 // content/visual-indicator.js
 // Visual feedback when the agent is active: phantom cursor, glow border,
-// stop button, and static "active in tab group" pill.
+// stop button, and static "active in tab group" pill. Also drives the
+// agent-action cursor overlay (move/click/type trace, independent of the
+// agentActive-gated UI below) — see FLASH_CLICK/FLASH_TYPE.
 //
 // Adapted from Claude's agent-visual-indicator.js with Andrzej branding.
 // Runs in ISOLATED world (needs chrome.runtime for stop button).
@@ -23,6 +25,21 @@
   let hideStaticForToolUse = false;
   let lastCursorX = null;
   let lastCursorY = null;
+
+  // agent-action cursor overlay: on/off toggle (default ON) + its own
+  // auto-fade timer, independent of agentActive/staticMode above.
+  let actionCursorEnabled = true;
+  let actionHideTimer = null;
+  try {
+    chrome.storage?.local?.get(['actionCursorOverlay'], (r) => {
+      if (r && r.actionCursorOverlay === false) actionCursorEnabled = false;
+    });
+    chrome.storage?.onChanged?.addListener((changes, area) => {
+      if (area === 'local' && 'actionCursorOverlay' in changes) {
+        actionCursorEnabled = changes.actionCursorOverlay.newValue !== false;
+      }
+    });
+  } catch { /* storage unavailable on some pages */ }
 
   // Brand color
   const BRAND = '#e8654f';
@@ -70,8 +87,10 @@
     // White outline variant (for dark backgrounds)
     const white = document.createElementNS(ns, 'svg');
     white.id = 'ocx-cursor-plain';
-    white.setAttribute('width', '20');
-    white.setAttribute('height', '26');
+    // Sized well above a real OS cursor (~16-24px) so viewers can clearly
+    // tell "this is the agent", not the system pointer.
+    white.setAttribute('width', '32');
+    white.setAttribute('height', '42');
     white.setAttribute('viewBox', '0 0 20 26');
     white.style.cssText = 'position:absolute; top:0; left:0; overflow:visible;';
     const whitePath1 = document.createElementNS(ns, 'path');
@@ -89,8 +108,8 @@
     // Styled variant (brand orange, with glow)
     phantomStyled = document.createElementNS(ns, 'svg');
     phantomStyled.id = 'ocx-cursor-styled';
-    phantomStyled.setAttribute('width', '20');
-    phantomStyled.setAttribute('height', '26');
+    phantomStyled.setAttribute('width', '32');
+    phantomStyled.setAttribute('height', '42');
     phantomStyled.setAttribute('viewBox', '0 0 20 26');
     phantomStyled.style.cssText = 'position:absolute; top:0; left:0; overflow:visible; filter: drop-shadow(0 0 4px ' + BRAND_GLOW + '0.9)) drop-shadow(0 0 10px ' + BRAND_GLOW + '0.45));';
     const styledPath1 = document.createElementNS(ns, 'path');
@@ -113,7 +132,12 @@
   function movePhantomCursor(x, y) {
     lastCursorX = x;
     lastCursorY = y;
-    if (!agentActive) return Promise.resolve();
+    // Shown either because the full "agent driving" UI is active (agentActive,
+    // managed by showAgentUI/hideAgentUI), or standalone via the action-cursor
+    // toggle (default ON) — in the latter case it auto-fades shortly after the
+    // last move/click/type, see scheduleActionHide().
+    if (!agentActive && !actionCursorEnabled) return Promise.resolve();
+    if (!agentActive) scheduleActionHide();
     if (!phantomCursor) {
       if (document.hidden) return Promise.resolve();
       phantomCursor = createPhantomCursor(x, y);
@@ -142,6 +166,97 @@
     }
     phantomCursor = null;
     phantomStyled = null;
+  }
+
+  // ---------- agent-action cursor: auto-fade + click/type flashes ----------
+
+  function clearActionHideTimer() {
+    if (actionHideTimer) {
+      clearTimeout(actionHideTimer);
+      actionHideTimer = null;
+    }
+  }
+
+  // Fades the standalone action cursor ~750ms after the last move/click/type —
+  // but only when it isn't ALSO being held open by the persistent "agent
+  // driving" UI (agentActive) or the static pill, which manage their own
+  // cursor lifecycle via hideAgentUI/hideStaticPill.
+  function scheduleActionHide(delayMs = 750) {
+    clearActionHideTimer();
+    actionHideTimer = setTimeout(() => {
+      actionHideTimer = null;
+      if (!agentActive && !staticMode) removePhantomCursor();
+    }, delayMs);
+  }
+
+  function ensureActionCursor(x, y) {
+    if (document.hidden) return;
+    lastCursorX = x;
+    lastCursorY = y;
+    if (!phantomCursor) {
+      phantomCursor = createPhantomCursor(x, y);
+      document.body.appendChild(phantomCursor);
+    } else {
+      phantomCursor.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
+  }
+
+  /** "Press" cue at a click point: an expanding ripple + a quick squash of
+   *  the cursor glyph itself — so a viewer sees exactly where/when the agent
+   *  clicked, not just where it's hovering. */
+  function flashPressRipple(x, y) {
+    const ripple = document.createElement('div');
+    ripple.setAttribute('aria-hidden', 'true');
+    ripple.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 44px; height: 44px;
+      margin-left: -22px; margin-top: -22px; border-radius: 50%;
+      pointer-events: none; z-index: 2147483645;
+      transform: translate3d(${x}px, ${y}px, 0) scale(0.3);
+      background: radial-gradient(circle, ${BRAND_GLOW}0.55) 0%, ${BRAND_GLOW}0) 70%);
+      border: 2px solid ${BRAND};
+      opacity: 0.9; will-change: transform, opacity;
+      transition: transform 380ms cubic-bezier(0.2, 0, 0, 1), opacity 380ms ease-out;
+    `;
+    document.body.appendChild(ripple);
+    requestAnimationFrame(() => {
+      ripple.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.7)`;
+      ripple.style.opacity = '0';
+    });
+    setTimeout(() => ripple.remove(), 420);
+
+    if (phantomCursor) {
+      const prevTransition = phantomCursor.style.transition;
+      phantomCursor.style.transition = 'transform 90ms ease-out';
+      phantomCursor.style.transform = `translate3d(${x}px, ${y}px, 0) scale(0.8)`;
+      setTimeout(() => {
+        if (!phantomCursor) return;
+        phantomCursor.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1)`;
+        setTimeout(() => { if (phantomCursor) phantomCursor.style.transition = prevTransition || ''; }, 120);
+      }, 100);
+    }
+  }
+
+  /** Smaller pulse (no press-squash — there's no click point, just "typing is
+   *  happening here") at the last known cursor position. */
+  function flashTypePulse() {
+    if (lastCursorX == null || lastCursorY == null) return;
+    const x = lastCursorX, y = lastCursorY;
+    const pulse = document.createElement('div');
+    pulse.setAttribute('aria-hidden', 'true');
+    pulse.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 26px; height: 26px;
+      margin-left: -13px; margin-top: -13px; border-radius: 50%;
+      pointer-events: none; z-index: 2147483645;
+      transform: translate3d(${x}px, ${y}px, 0) scale(0.6);
+      background: ${BRAND_GLOW}0.5); opacity: 0.85;
+      transition: transform 320ms ease-out, opacity 320ms ease-out;
+    `;
+    document.body.appendChild(pulse);
+    requestAnimationFrame(() => {
+      pulse.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.4)`;
+      pulse.style.opacity = '0';
+    });
+    setTimeout(() => pulse.remove(), 360);
   }
 
   // ---------- glow border ----------
@@ -256,6 +371,7 @@
 
   function hideAgentUI() {
     agentActive = false;
+    clearActionHideTimer();
     hideGlowBorder();
     if (audioCtx?.suspend) audioCtx.suspend().catch(() => {});
     if (staticMode) {
@@ -414,6 +530,25 @@
         sendResponse({ ok: true });
         return false;
 
+      case 'FLASH_CLICK':
+        if (actionCursorEnabled) {
+          if (msg.x != null && msg.y != null && !document.hidden) {
+            ensureActionCursor(msg.x, msg.y);
+            flashPressRipple(msg.x, msg.y);
+          }
+          scheduleActionHide();
+        }
+        sendResponse({ ok: true });
+        return false;
+
+      case 'FLASH_TYPE':
+        if (actionCursorEnabled) {
+          if (!document.hidden) flashTypePulse();
+          scheduleActionHide();
+        }
+        sendResponse({ ok: true });
+        return false;
+
       case 'SHOW_PILL':
         showStaticPill();
         sendResponse({ ok: true });
@@ -454,6 +589,7 @@
 
   // Cleanup on page unload
   window.addEventListener('beforeunload', () => {
+    clearActionHideTimer();
     hideAgentUI();
     hideStaticPill();
     removePhantomCursor();
