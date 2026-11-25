@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+// nav-humanize: deterministic unit tests for lib/tools.js's same-site navigate
+// guard (sameSiteNavGuard), the removed `eval` tool's redirect error, and
+// lib/cdp/injected.js's extractSource() canned extractors. Plain assertions +
+// a tiny runner (no test framework dependency, same convention as
+// scripts/checkout-block.test.mjs / scripts/humanize.test.mjs) — run with
+// `node scripts/nav-humanize.test.mjs`. Exits non-zero on any failure.
+//
+// lib/tools.js references the `chrome` global at module scope (via cdp.js's
+// chrome.debugger listeners), so a minimal stub is installed before the
+// dynamic import — the guard/dispatch logic under test never touches
+// chrome.* directly for these specific calls.
+import assert from "node:assert/strict";
+
+globalThis.chrome = { debugger: { onDetach: { addListener() {} }, onEvent: { addListener() {} } } };
+
+const { BrowserTools } = await import("../lib/tools.js");
+const { extractSource } = await import("../lib/cdp/injected.js");
+
+let pass = 0, fail = 0;
+function check(name, fn) {
+  try { fn(); pass++; console.log(`  ok — ${name}`); }
+  catch (e) { fail++; console.error(`  FAIL — ${name}\n    ${e.message}`); }
+}
+
+/** A real BrowserTools instance (via its prototype) with only the bits that
+ *  touch chrome platform APIs stubbed out. */
+function fakeTools({ taskGoal = "" } = {}) {
+  const t = Object.create(BrowserTools.prototype);
+  t.policy = { blockCheckout: true };
+  t.taskGoal = taskGoal;
+  return t;
+}
+
+// ---------------------------------------------------------------------------
+console.log("sameSiteNavGuard: (a) same-site deep-link is refused");
+{
+  check("deep link on the SAME site the model harvested itself is blocked", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
+    assert.ok(res && res.ok === false, "expected a refusal object");
+    assert.match(res.error, /CLICKING a link\/element/);
+    assert.match(res.error, /"back"/);
+  });
+
+  check("subdomain-to-subdomain on the same registrable domain is also blocked", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("https://www.example.com/search", "https://shop.example.com/deep/path");
+    assert.ok(res && res.ok === false);
+  });
+}
+
+console.log("sameSiteNavGuard: (b) same-site ROOT navigate is allowed");
+{
+  check("bare site root (typing the domain) is NOT blocked", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/item/123456.html", "https://www.aliexpress.com/");
+    assert.equal(res, null);
+  });
+
+  check("root with no trailing slash normalizes the same way (new URL adds it)", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/item/123456.html", "https://www.aliexpress.com");
+    assert.equal(res, null);
+  });
+}
+
+console.log("sameSiteNavGuard: (c) cross-site navigate is allowed");
+{
+  check("a different registrable domain is never blocked", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.amazon.com/");
+    assert.equal(res, null);
+  });
+
+  check("leaving a blank/new tab is always allowed", () => {
+    const t = fakeTools();
+    const res = t.sameSiteNavGuard("about:blank", "https://www.aliexpress.com/item/123456.html");
+    assert.equal(res, null);
+  });
+
+  check("a deep-link that was given verbatim in the task goal is allowed", () => {
+    const t = fakeTools({ taskGoal: "Buy this exact product: https://www.aliexpress.com/item/123456.html please" });
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
+    assert.equal(res, null);
+  });
+}
+
+console.log("_dispatch: (d) eval (and its old aliases) are rejected with a pointer to extract");
+{
+  for (const name of ["eval", "evaluate", "run_js", "execute", "javascript"]) {
+    await check(`"${name}" is rejected, not executed`, async () => {
+      const t = fakeTools();
+      const res = await t._dispatch(name, { code: "document.title" });
+      assert.equal(res.ok, false);
+      assert.match(res.error, /extract/);
+      assert.match(res.error, /eval/i);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// (e) extract kinds on a static HTML fixture — a minimal hand-rolled DOM
+// shim (no jsdom dependency, matching this repo's zero-dependency test
+// convention) that implements just the querySelector surface extractSource()
+// actually uses, so the REAL extraction script runs against REAL markup.
+
+const FIXTURE_HTML = `<html><head>
+<title>Fixture Page</title>
+<link rel="canonical" href="https://example.com/canonical">
+<meta name="description" content="A fixture description">
+<meta property="og:title" content="OG Title">
+<meta property="og:image" content="https://example.com/img.png">
+<script type="application/ld+json">{"@type":"Product","name":"Widget"}</script>
+<script type="application/ld+json">not valid json</script>
+<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"foo":"bar"}}}</script>
+</head>
+<body>
+<h1>Main Heading</h1>
+<h1>Second Heading</h1>
+<p>Some readable paragraph text.</p>
+<a href="https://example.com/a">Link A</a>
+<a href="https://example.com/b">Link B</a>
+<a href="javascript:void(0)">JS Link (skipped)</a>
+<table>
+<tr><th>Col1</th><th>Col2</th></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+</body></html>`;
+
+class FakeEl {
+  constructor(tag, attrs = {}) {
+    this._tag = tag.toLowerCase();
+    this.tagName = this._tag.toUpperCase();
+    this.attrs = attrs;
+    this.children = [];
+    this._text = null;
+  }
+  appendChild(c) { this.children.push(c); return c; }
+  getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; }
+  get href() { return this.attrs.href; }
+  get textContent() { return this._text != null ? this._text : this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = v; }
+  get innerText() { return this.textContent; }
+  _descendants() {
+    const out = [];
+    for (const c of this.children) { out.push(c); out.push(...c._descendants()); }
+    return out;
+  }
+  querySelectorAll(selStr) {
+    const sels = selStr.split(",").map((s) => parseSimpleSelector(s.trim()));
+    return this._descendants().filter((n) => n._tag !== "#text" && sels.some((s) => matchEl(n, s)));
+  }
+  querySelector(selStr) { return this.querySelectorAll(selStr)[0] || null; }
+}
+
+function textNode(text) {
+  const n = new FakeEl("#text");
+  n._text = text;
+  return n;
+}
+
+function parseSimpleSelector(sel) {
+  const attrs = [];
+  const tagMatch = sel.match(/^[a-zA-Z0-9]+/);
+  const tag = tagMatch ? tagMatch[0].toLowerCase() : "";
+  const attrRe = /\[([a-zA-Z0-9:_-]+)(?:(\^?=)"([^"]*)")?\]/g;
+  let m;
+  while ((m = attrRe.exec(sel))) attrs.push({ name: m[1], op: m[2] || null, value: m[3] });
+  return { tag, attrs };
+}
+
+function matchEl(n, sel) {
+  if (sel.tag && n._tag !== sel.tag) return false;
+  for (const a of sel.attrs) {
+    const v = n.getAttribute(a.name);
+    if (v == null) return false;
+    if (a.op === "=" && v !== a.value) return false;
+    if (a.op === "^=" && !v.startsWith(a.value)) return false;
+  }
+  return true;
+}
+
+function parseHTML(html) {
+  const VOID = new Set(["meta", "link", "br", "img", "input", "hr"]);
+  const RAWTEXT = new Set(["script", "title"]);
+  const root = new FakeEl("#root");
+  const stack = [root];
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      const text = html.slice(i);
+      if (text.trim()) stack[stack.length - 1].appendChild(textNode(text));
+      break;
+    }
+    if (lt > i) {
+      const text = html.slice(i, lt);
+      if (text.trim()) stack[stack.length - 1].appendChild(textNode(text));
+    }
+    if (html[lt + 1] === "/") {
+      const end = html.indexOf(">", lt);
+      const tag = html.slice(lt + 2, end).trim().toLowerCase();
+      for (let j = stack.length - 1; j > 0; j--) {
+        if (stack[j]._tag === tag) { stack.length = j; break; }
+      }
+      i = end + 1;
+      continue;
+    }
+    const end = html.indexOf(">", lt);
+    const tagContent = html.slice(lt + 1, end);
+    const selfClose = tagContent.trim().endsWith("/");
+    const cleaned = selfClose ? tagContent.trim().slice(0, -1) : tagContent;
+    const tagNameMatch = cleaned.match(/^([a-zA-Z][a-zA-Z0-9]*)/);
+    const tag = tagNameMatch[1].toLowerCase();
+    const attrsStr = cleaned.slice(tagNameMatch[0].length);
+    const attrs = {};
+    const attrRe = /([a-zA-Z0-9:_-]+)(?:\s*=\s*"([^"]*)")?/g;
+    let am;
+    while ((am = attrRe.exec(attrsStr))) {
+      if (!am[1]) continue;
+      attrs[am[1]] = am[2] !== undefined ? am[2] : "";
+    }
+    const el = new FakeEl(tag, attrs);
+    stack[stack.length - 1].appendChild(el);
+    i = end + 1;
+    if (RAWTEXT.has(tag) && !selfClose) {
+      const closeTag = `</${tag}>`;
+      const closeIdx = html.indexOf(closeTag, i);
+      el.textContent = closeIdx === -1 ? html.slice(i) : html.slice(i, closeIdx);
+      i = closeIdx === -1 ? html.length : closeIdx + closeTag.length;
+      continue;
+    }
+    if (!VOID.has(tag) && !selfClose) stack.push(el);
+  }
+  return root;
+}
+
+function buildFakeDocument(root) {
+  const desc = root._descendants();
+  const titleEl = desc.find((n) => n._tag === "title");
+  const bodyEl = desc.find((n) => n._tag === "body");
+  return {
+    title: titleEl ? titleEl.textContent : "",
+    body: bodyEl || null,
+    querySelectorAll: (sel) => root.querySelectorAll(sel),
+    querySelector: (sel) => root.querySelector(sel),
+    getElementById: (id) => desc.find((n) => n.getAttribute("id") === id) || null,
+  };
+}
+
+function runExtract(kind) {
+  const root = parseHTML(FIXTURE_HTML);
+  const document = buildFakeDocument(root);
+  const location = { href: "https://example.com/fixture" };
+  const fn = new Function("document", "location", `return ${extractSource(kind)};`);
+  return fn(document, location);
+}
+
+console.log("extract: (e) each kind returns shape-valid data on a static HTML fixture");
+{
+  check("json_ld: parses the valid block, skips the malformed one", () => {
+    const res = runExtract("json_ld");
+    assert.equal(res.ok, true);
+    assert.equal(res.kind, "json_ld");
+    assert.ok(Array.isArray(res.data), "data should be an array");
+    assert.equal(res.data.length, 1, "malformed block must be skipped, not thrown");
+    assert.equal(res.data[0].name, "Widget");
+  });
+
+  check("next_data: parses __NEXT_DATA__ JSON", () => {
+    const res = runExtract("next_data");
+    assert.equal(res.ok, true);
+    assert.equal(res.data.props.pageProps.foo, "bar");
+  });
+
+  check("meta: title/canonical/description/og/h1", () => {
+    const res = runExtract("meta");
+    assert.equal(res.ok, true);
+    assert.equal(res.data.title, "Fixture Page");
+    assert.equal(res.data.canonical, "https://example.com/canonical");
+    assert.equal(res.data.description, "A fixture description");
+    assert.equal(res.data.og["og:title"], "OG Title");
+    assert.deepEqual(res.data.h1, ["Main Heading", "Second Heading"]);
+  });
+
+  check("links: absolute hrefs, javascript: links filtered out", () => {
+    const res = runExtract("links");
+    assert.equal(res.ok, true);
+    assert.ok(Array.isArray(res.data));
+    assert.equal(res.data.length, 2, "the javascript: link must be excluded");
+    assert.ok(res.data.every((l) => /^https?:\/\//.test(l.href)));
+    assert.ok(res.data.some((l) => l.text === "Link A"));
+  });
+
+  check("tables: rows of cell text, header row included", () => {
+    const res = runExtract("tables");
+    assert.equal(res.ok, true);
+    assert.equal(res.data.length, 1, "one table in the fixture");
+    assert.deepEqual(res.data[0], [["Col1", "Col2"], ["1", "2"]]);
+  });
+
+  check("text: readable body text, no markup leaking through", () => {
+    const res = runExtract("text");
+    assert.equal(res.ok, true);
+    assert.equal(typeof res.data, "string");
+    assert.ok(res.data.includes("Some readable paragraph text."));
+    assert.ok(!res.data.includes("<p>"));
+  });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
