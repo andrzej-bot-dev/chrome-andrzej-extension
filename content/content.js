@@ -27,7 +27,6 @@
     scroll: actions.doScroll,
     find: actions.doFind,
     wait_for: actions.doWaitFor,
-    eval_js: actions.evalJs,
     hover: actions.doHover,
     show_indicators: () => {
       chrome.runtime.sendMessage({ __ocx: true, cmd: 'SHOW_INDICATORS' }).catch(() => {});
