@@ -62,7 +62,7 @@ const AUTO_FIELDS = [
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
   { id: "a-bagent-token", pick: (v) => ["browserAgentToken", v.trim()] },
 ];
-const AUTO_CHECKS = ["a-screenshots"]; // {checked} -> same-named keys
+const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay"]; // {checked} -> same-named keys
 
 function collectPatch() {
   const patch = {};
@@ -80,6 +80,7 @@ function collectPatch() {
   }
   // Checkbox fields (explicit keys — clearer than a mapping loop)
   if ($("a-screenshots")) patch.allowScreenshots = $("a-screenshots").checked;
+  if ($("a-cursor-overlay")) patch.actionCursorOverlay = $("a-cursor-overlay").checked;
 
   const providerKeys = {}, providerModels = {}, providerBaseUrls = {};
   for (const p of PROVIDER_PRESETS) {
@@ -368,6 +369,7 @@ async function init() {
   $("a-maxsteps").value = s.maxSteps;
   $("a-maxtok").value = s.directMaxTokens;
   $("a-screenshots").checked = s.allowScreenshots;
+  $("a-cursor-overlay").checked = s.actionCursorOverlay !== false;
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
   $("a-bagent-token").value = s.browserAgentToken || "";
 
