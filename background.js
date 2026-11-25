@@ -15,6 +15,7 @@ import { DirectBackend } from "./lib/direct.js";
 import { PROVIDER_PRESETS, getPreset } from "./lib/providers.js";
 import { GroupManager } from "./lib/groups.js";
 import { ChatController } from "./lib/controller.js";
+import { TaskIntake } from "./lib/taskintake.js";
 
 let settings = { ...DEFAULTS };
 let settingsReady = loadSettings().then(async (s) => {
@@ -43,8 +44,13 @@ let settingsReady = loadSettings().then(async (s) => {
     const patch = { _parkedOpenClawV1: true, backendMode: "direct" };
     try { await saveSettings(patch); settings = { ...settings, ...patch }; } catch { /* storage unavailable */ }
   }
+  taskIntake.refresh(); // idle until a browserAgentToken is configured — see lib/taskintake.js
 });
 const getSettings = () => settings;
+
+// ---------------------------------------------------------------- browser-agent daemon link (FUNC-1)
+
+const taskIntake = new TaskIntake({ getSettings });
 
 let gateway = null;
 let direct = null;
@@ -315,10 +321,12 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== "local") return;
   const keys = ["gatewayUrl", "gatewayUrlRemote", "gatewayToken", "assistantName",
     "actionMode", "maxSteps", "allowScreenshots", "allowedSites",
-    "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit", "modelThinking"];
+    "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit", "modelThinking",
+    "browserAgentToken"];
   if (!keys.some((k) => k in changes)) return;
   settings = await loadSettings();
   groups.assistantName = settings.assistantName;
+  if (changes.browserAgentToken) taskIntake.refresh();
 
   if (changes.gatewayUrl || changes.gatewayUrlRemote || changes.gatewayToken) {
     gateway?.close(); gateway = null;

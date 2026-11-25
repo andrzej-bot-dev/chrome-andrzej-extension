@@ -60,6 +60,7 @@ const AUTO_FIELDS = [
   { id: "a-maxsteps", num: true, clamp: [1, 1000, 200], key: "maxSteps" },
   { id: "a-maxtok", num: true, clamp: [256, 128000, 8192], key: "directMaxTokens" },
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
+  { id: "a-bagent-token", pick: (v) => ["browserAgentToken", v.trim()] },
 ];
 const AUTO_CHECKS = ["a-screenshots"]; // {checked} -> same-named keys
 
@@ -368,6 +369,7 @@ async function init() {
   $("a-maxtok").value = s.directMaxTokens;
   $("a-screenshots").checked = s.allowScreenshots;
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
+  $("a-bagent-token").value = s.browserAgentToken || "";
 
   STORED_KEYS = { ...(s.providerKeys || {}) };
   MODELS_CACHE = { ...(s.providerModelsCache || {}) };
