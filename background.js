@@ -16,6 +16,7 @@ import { PROVIDER_PRESETS, getPreset } from "./lib/providers.js";
 import { GroupManager } from "./lib/groups.js";
 import { ChatController } from "./lib/controller.js";
 import { TaskIntake } from "./lib/taskintake.js";
+import * as tabStream from "./lib/stream.js";
 
 let settings = { ...DEFAULTS };
 let settingsReady = loadSettings().then(async (s) => {
@@ -51,6 +52,7 @@ const getSettings = () => settings;
 // ---------------------------------------------------------------- browser-agent daemon link (FUNC-1)
 
 const taskIntake = new TaskIntake({ getSettings });
+tabStream.init({ send: (msg) => taskIntake.send(msg) }); // tab-stream PWA: reuses the daemon WS link above
 
 let gateway = null;
 let direct = null;
