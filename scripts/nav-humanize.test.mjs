@@ -85,11 +85,17 @@ console.log("sameSiteNavGuard: (c) cross-site navigate is allowed");
     const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
     assert.equal(res, null);
   });
+
+  await check("verbatim-URL match normalizes BOTH sides — a bare domain in the goal matches a scheme+www target", () => {
+    const t = fakeTools({ taskGoal: "Buy aliexpress.com/item/123456.html today" });
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
+    assert.equal(res, null);
+  });
 }
 
 console.log("_dispatch: (d) eval (and its old aliases) are rejected with a pointer to extract");
 {
-  for (const name of ["eval", "evaluate", "run_js", "execute", "javascript"]) {
+  for (const name of ["eval", "evaluate", "run_js", "execute", "javascript", "eval_js"]) {
     await check(`"${name}" is rejected, not executed`, async () => {
       const t = fakeTools();
       const res = await t._dispatch(name, { code: "document.title" });
@@ -98,6 +104,106 @@ console.log("_dispatch: (d) eval (and its old aliases) are rejected with a point
       assert.match(res.error, /eval/i);
     });
   }
+}
+
+console.log("_dispatch: (d2) BLOCKER FIX — eval_js never reaches the content script (no free-form JS execution)");
+{
+  await check("eval_js is rejected by _dispatch's switch, never routed through sendToContent", async () => {
+    const t = fakeTools();
+    t.sendToContent = () => { throw new Error("must not route eval_js to the content script"); };
+    const res = await t._dispatch("eval_js", { code: "document.title = 'pwned'" });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /eval/i);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// (g) BLOCKER FIX — new_tab goes through the same sameSiteNavGuard() as
+// navigate(), and the resulting tab creation is a fake chrome.tabs stub so we
+// can assert whether chrome.tabs.create was actually called.
+function installTabsStub() {
+  const calls = { created: [], grouped: [] };
+  const tabsById = new Map();
+  let nextId = 100;
+  globalThis.chrome.tabs = {
+    create: async (opts) => {
+      const id = nextId++;
+      const tab = { id, url: opts.url || "about:blank", windowId: opts.windowId };
+      tabsById.set(id, tab);
+      calls.created.push(opts);
+      return tab;
+    },
+    group: async (opts) => { calls.grouped.push(opts); },
+    get: async (id) => tabsById.get(id),
+  };
+  return calls;
+}
+
+function fakeToolsForNewTab(currentUrl) {
+  const t = fakeTools();
+  t.groupId = 1;
+  t.getTargetTab = async () => ({ id: 1, url: currentUrl, windowId: 1 });
+  t.onTabCreated = null;
+  t.waitForTabLoad = async () => {};
+  return t;
+}
+
+console.log("new_tab: (g) BLOCKER FIX — same-site deep link via new_tab is refused, cross-site/worker-lane is allowed");
+{
+  await check("new_tab to a same-site deep link is refused — same guard+message as navigate", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    const calls = installTabsStub();
+    const res = await t.newTab({ url: "https://www.aliexpress.com/item/999.html" });
+    assert.equal(res.ok, false);
+    assert.match(res.error, /CLICKING a link\/element/);
+    assert.match(res.error, /"back"/);
+    assert.equal(calls.created.length, 0, "the tab must never actually be created once refused");
+  });
+
+  await check("new_tab to a different domain is allowed and does NOT hijack _workerTabId", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    const calls = installTabsStub();
+    const res = await t.newTab({ url: "https://www.amazon.com/" });
+    assert.equal(res.ok, true);
+    assert.equal(calls.created.length, 1);
+    assert.equal(t._workerTabId, undefined, "a model-facing new_tab must never set _workerTabId");
+  });
+
+  await check("new_tab with no url (blank tab) is allowed, same as sameSiteNavGuard's blank-target rule", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    const calls = installTabsStub();
+    const res = await t.newTab({});
+    assert.equal(res.ok, true);
+    assert.equal(calls.created.length, 1);
+  });
+
+  await check("_dispatch strips any model-supplied 'worker' field — new_tab{worker:true} from a tool call still can't set _workerTabId", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    installTabsStub();
+    const res = await t._dispatch("new_tab", { url: "https://www.amazon.com/", worker: true });
+    assert.equal(res.ok, true);
+    assert.equal(t._workerTabId, undefined, "worker:true must only take effect via the internal newTab({worker:true}) call, never via model args");
+  });
+
+  await check("an internal worker-spawn lane calling newTab({worker:true}) directly DOES set _workerTabId", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    installTabsStub();
+    const res = await t.newTab({ url: "https://www.amazon.com/", worker: true });
+    assert.equal(res.ok, true);
+    assert.equal(typeof t._workerTabId, "number", "worker:true must set _workerTabId to the created tab's id");
+  });
+
+  await check("a parallel worker-lane tab (spawnWorkerTab) does not go through the model same-site guard at all", async () => {
+    const t = fakeToolsForNewTab("https://www.aliexpress.com/search?q=cable");
+    const calls = installTabsStub();
+    // spawnWorkerTab is used by parallel research lanes — it may deep-link on
+    // the SAME site the group is currently on (read-only researcher), unlike
+    // the model-facing new_tab tool which must clear sameSiteNavGuard().
+    const tabId = await t.spawnWorkerTab("https://www.aliexpress.com/item/999.html");
+    assert.equal(calls.created.length, 1, "spawnWorkerTab must create the tab even for a same-site deep link");
+    assert.notEqual(tabId, undefined);
+    assert.equal(t._workerTabId, undefined, "spawnWorkerTab must never hijack the group's single _workerTabId");
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -336,8 +442,11 @@ console.log("fillByRef: (f) humanized clear-and-type — no synthetic value writ
 
   const hasChangeEvent = (calls) => calls.some((c) =>
     c.fn === "send" && c.method === "Runtime.evaluate" && /Event\(['"]change['"]/.test(c.params?.expression || ""));
+  // Any assignment to .value (not just the empty-string-clear/setter pattern)
+  // is a failure — fillByRef must only ever READ .value for its focus/content
+  // state check, never WRITE it. Negative lookahead excludes `==`/`===` reads.
   const hasValueWrite = (calls) => calls.some((c) =>
-    c.fn === "send" && c.method === "Runtime.evaluate" && /\.value\s*=\s*['"]{2}|nativeInputValueSetter/.test(c.params?.expression || ""));
+    c.fn === "send" && c.method === "Runtime.evaluate" && /\.value\s*=(?!=)|nativeInputValueSetter/.test(c.params?.expression || ""));
   const selectAllKeyEvents = (calls) => calls.filter((c) =>
     c.fn === "send" && c.method === "Input.dispatchKeyEvent" && (c.params?.key === "Control" || c.params?.key === "Meta" || c.params?.key === "a"));
 
