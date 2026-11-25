@@ -203,5 +203,59 @@ console.log("\npolicy helpers: pacing ranges + merge");
   });
 }
 
+
+
+console.log("\npreDrop: hover-dwell + occasional mini-overshoot before the drop (review fix D)");
+{
+  const { preDrop } = await import("../lib/humanize.js");
+  check("dwellMs is always within 150-450ms", () => {
+    const rng = seededRng(5);
+    for (let i = 0; i < 300; i++) {
+      const { dwellMs } = preDrop({ toX: 300, toY: 200, rng });
+      assert.ok(dwellMs >= 150 && dwellMs <= 450, `dwellMs ${dwellMs} out of range`);
+    }
+  });
+  check("same seed -> same preDrop (determinism)", () => {
+    const a = preDrop({ toX: 300, toY: 200, rng: seededRng(11) });
+    const b = preDrop({ toX: 300, toY: 200, rng: seededRng(11) });
+    assert.equal(a.dwellMs, b.dwellMs);
+    assert.deepEqual(a.pre, b.pre);
+  });
+  check("pre is empty or exactly two points (overshoot + correction)", () => {
+    const rng = seededRng(13);
+    for (let i = 0; i < 300; i++) {
+      const { pre } = preDrop({ toX: 300 + i, toY: 200, rng });
+      assert.ok(pre.length === 0 || pre.length === 2, `pre.length ${pre.length}`);
+    }
+  });
+  check("when present, pre ends exactly on the drop point and overshoots 5-15px", () => {
+    const rng = seededRng(17);
+    let seen = false;
+    for (let i = 0; i < 500 && !seen; i++) {
+      const toX = 300 + i, toY = 200 + i;
+      const { pre } = preDrop({ toX, toY, rng });
+      if (!pre.length) continue;
+      seen = true;
+      const last = pre[1];
+      assert.equal(last.x, toX);
+      assert.equal(last.y, toY);
+      const d = Math.hypot(pre[0].x - toX, pre[0].y - toY);
+      assert.ok(d >= 5 && d <= 15, `overshoot dist ${d.toFixed(2)} out of 5-15`);
+      assert.ok(pre[0].x % 1 !== 0 || pre[0].y % 1 !== 0, "overshoot point is integer-only");
+    }
+    assert.ok(seen, "no overshoot case observed in 500 samples — p should be ~15-20%");
+  });
+  check("overshoot occurs in roughly 15-20% of drops", () => {
+    const rng = seededRng(23);
+    const N = 2000;
+    let withOvershoot = 0;
+    for (let i = 0; i < N; i++) {
+      if (preDrop({ toX: 400 + i, toY: 300, rng }).pre.length) withOvershoot++;
+    }
+    const ratio = withOvershoot / N;
+    assert.ok(ratio >= 0.10 && ratio <= 0.28, `ratio ${ratio.toFixed(3)} out of [0.10, 0.28] (spec target 0.15-0.2)`);
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed.`);
-process.exit(fail ? 1 : 0);
+if (fail > 0) process.exit(1);
