@@ -93,6 +93,26 @@ console.log("sameSiteNavGuard: (c) cross-site navigate is allowed");
   });
 }
 
+console.log("sameSiteNavGuard: (c2) pinned worker lanes are exempt entirely, and scopedTo() carries taskGoal");
+{
+  await check("a pinned (worker) instance's guard never blocks a same-site deep link, even with no matching goal", () => {
+    const t = fakeTools();
+    t.pinnedTabId = 42;
+    const res = t.sameSiteNavGuard("https://www.aliexpress.com/search?q=cable", "https://www.aliexpress.com/item/123456.html");
+    assert.equal(res, null);
+  });
+
+  await check("scopedTo() carries the root instance's taskGoal onto the returned worker instance", () => {
+    const t = fakeTools({ taskGoal: "Buy aliexpress.com/item/123456.html today" });
+    t.groupId = 1;
+    t.getLastActiveTabId = () => null;
+    t.cdp = Object.create(CDPController.prototype);
+    const scoped = t.scopedTo(99);
+    assert.equal(scoped.pinnedTabId, 99);
+    assert.equal(scoped.taskGoal, t.taskGoal);
+  });
+}
+
 console.log("_dispatch: (d) eval (and its old aliases) are rejected with a pointer to extract");
 {
   for (const name of ["eval", "evaluate", "run_js", "execute", "javascript", "eval_js"]) {
