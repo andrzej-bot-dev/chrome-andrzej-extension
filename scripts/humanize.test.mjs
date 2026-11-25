@@ -4,7 +4,7 @@
 // `node scripts/humanize.test.mjs`. Exits non-zero on any failure.
 import assert from "node:assert/strict";
 import {
-  seededRng, bezierTrajectory, charDelays, keyEventForChar,
+  seededRng, bezierTrajectory, dragTrajectory, charDelays, keyEventForChar,
   actionDelayMs, pageDwellMs, mergePolicy,
 } from "../lib/humanize.js";
 
@@ -53,6 +53,75 @@ console.log("\nbezierTrajectory: overshoot occurs in roughly 10-25% of moves");
   const ratio = overshootCount / N;
   check(`overshoot ratio within [0.08, 0.30] (got ${ratio.toFixed(3)}, spec target 0.15-0.2)`, () => {
     assert.ok(ratio >= 0.08 && ratio <= 0.30, `ratio ${ratio} out of range`);
+  });
+}
+
+console.log("\ndragTrajectory: non-linear path, variable per-step delay, fuzzy endpoint");
+{
+  const fromX = 100, fromY = 200, toX = 450, toY = 260;
+  // Perpendicular distance from (px,py) to the infinite line through from->to.
+  const perpDist = (px, py) => {
+    const dx = toX - fromX, dy = toY - fromY;
+    const len = Math.hypot(dx, dy) || 1;
+    return Math.abs((px - fromX) * dy - (py - fromY) * dx) / len;
+  };
+
+  const rng = seededRng(99);
+  const { points } = dragTrajectory({ fromX, fromY, toX, toY, rng });
+
+  check("returns at least 8 points (clamp floor)", () => {
+    assert.ok(points.length >= 8, `got ${points.length}`);
+  });
+  check("every point has float (non-integer) x and y — no integer-only trace", () => {
+    const allFloat = points.every((p) => p.x % 1 !== 0 && p.y % 1 !== 0);
+    assert.ok(allFloat, "found an integer-coordinate point");
+  });
+  check("every point has a positive step delay", () => {
+    assert.ok(points.every((p) => p.delayMs > 0), "found a non-positive delay");
+  });
+  check("non-linear: at least 3 points land >2px off the straight from->to line", () => {
+    const farCount = points.filter((p) => perpDist(p.x, p.y) > 2).length;
+    assert.ok(farCount >= 3, `only ${farCount} points off the line (got distances: ${points.map(p => perpDist(p.x, p.y).toFixed(1)).join(", ")})`);
+  });
+  check("same seed -> same trajectory (determinism)", () => {
+    const again = dragTrajectory({ fromX, fromY, toX, toY, rng: seededRng(99) });
+    assert.deepEqual(again.points, points);
+  });
+
+  console.log("\ndragTrajectory: delay is slower and noisier than a plain click-move");
+  const rng2 = seededRng(17);
+  const moveDelays = [], dragDelays = [];
+  for (let i = 0; i < 200; i++) {
+    moveDelays.push(...bezierTrajectory({ fromX: 0, fromY: 0, toX: 300 + i, toY: 150, rng: rng2 }).points.map((p) => p.delayMs));
+  }
+  const rng3 = seededRng(23);
+  for (let i = 0; i < 200; i++) {
+    dragDelays.push(...dragTrajectory({ fromX: 0, fromY: 0, toX: 300 + i, toY: 150, rng: rng3 }).points.map((p) => p.delayMs));
+  }
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  const std = (a) => { const m = mean(a); return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+  const moveMean = mean(moveDelays), dragMean = mean(dragDelays);
+  const dragStd = std(dragDelays);
+
+  check(`drag delay mean is clearly slower than a click-move's (drag ${dragMean.toFixed(1)}ms vs move ${moveMean.toFixed(1)}ms)`, () => {
+    assert.ok(dragMean > moveMean * 1.3, "drag isn't noticeably slower than a plain move");
+  });
+  check(`drag delayMs std/mean > 0.15 — not a robotic constant cadence (got ${(dragStd / dragMean).toFixed(3)})`, () => {
+    assert.ok(dragStd / dragMean > 0.15, `std/mean ${dragStd / dragMean} too low`);
+  });
+
+  console.log("\ndragTrajectory: endpoint is never exactly (toX,toY) — subpixel fuzz always applies");
+  const rng4 = seededRng(31);
+  let exactCount = 0;
+  const N = 300;
+  for (let i = 0; i < N; i++) {
+    const { points: pts } = dragTrajectory({ fromX: 0, fromY: 0, toX: 300 + i, toY: 150 + i, rng: rng4 });
+    const last = pts[pts.length - 1];
+    if (last.x === 300 + i && last.y === 150 + i) exactCount++;
+  }
+  const inexactRatio = (N - exactCount) / N;
+  check(`endpoint differs from the exact target in >=30% of draws (got ${(inexactRatio * 100).toFixed(1)}%)`, () => {
+    assert.ok(inexactRatio >= 0.3, `only ${inexactRatio} of draws had a fuzzy endpoint`);
   });
 }
 
