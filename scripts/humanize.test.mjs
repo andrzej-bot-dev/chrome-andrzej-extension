@@ -125,7 +125,7 @@ console.log("\ndragTrajectory: non-linear path, variable per-step delay, fuzzy e
   });
 }
 
-console.log("\ncharDelays: typing cadence — median 80-130ms, not uniform (std/mean > 0.3)");
+console.log("\ncharDelays: fast-user typing cadence — median 70-90ms, not uniform (std/mean > 0.15)");
 {
   // Avoid the listed digram/space/period bonuses polluting the base
   // distribution we're measuring — a long non-digram, space-free string
@@ -140,15 +140,15 @@ console.log("\ncharDelays: typing cadence — median 80-130ms, not uniform (std/
   const variance = delays.reduce((a, b) => a + (b - mean) ** 2, 0) / delays.length;
   const std = Math.sqrt(variance);
 
-  check(`median delay within [80,130]ms (got ${median.toFixed(1)})`, () => {
-    assert.ok(median >= 80 && median <= 130, `median ${median} out of range`);
+  check(`median delay within [70,90]ms (got ${median.toFixed(1)})`, () => {
+    assert.ok(median >= 70 && median <= 90, `median ${median} out of range`);
   });
-  check(`std/mean > 0.3 — not a uniform/robotic cadence (got ${(std / mean).toFixed(3)})`, () => {
-    assert.ok(std / mean > 0.3, `std/mean ${std / mean} too low (looks uniform)`);
+  check(`std/mean > 0.15 — narrower jitter than the old slow-user profile but still not robotic (got ${(std / mean).toFixed(3)})`, () => {
+    assert.ok(std / mean > 0.15, `std/mean ${std / mean} too low (looks uniform)`);
   });
-  check("every delay is clamped to [40,300]ms at the base level", () => {
+  check("every delay is clamped to [25,150]ms at the base level", () => {
     // thinking-pause / post-punctuation bonuses legitimately push some chars
-    // above 300 — just confirm nothing is absurd (e.g. negative or >2000ms).
+    // above 150 — just confirm nothing is absurd (e.g. negative or >2000ms).
     assert.ok(delays.every((d) => d > 0 && d < 2000), "delay out of sane bounds");
   });
   check("same seed -> same delays (determinism)", () => {
