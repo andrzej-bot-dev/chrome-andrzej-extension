@@ -108,6 +108,7 @@
   <nav class="tabs">
     <button type="button" data-tab="models" class="active">🔑 Models & keys</button>
     <button type="button" data-tab="assistant">⚙︎ Assistant & actions</button>
+    <button type="button" data-tab="bagent">🤖 Browser-Agent</button>
   </nav>
 
   <!-- ================= TAB: MODELS & KEYS ================= -->
@@ -161,6 +162,17 @@
       <div class="hint">How many browser actions the agent may take for one request. Higher = handles long multi-item tasks without stopping (default 200).</div>
 
       <label class="check"><input type="checkbox" id="a-screenshots"> Allow sending screenshots to the model (if the backend supports them)</label>
+    </fieldset>
+  </section>
+
+  <!-- ================= TAB: BROWSER-AGENT DAEMON ================= -->
+  <section id="tab-bagent" class="tab-pane">
+    <fieldset>
+      <legend>Browser-agent daemon link</legend>
+      <p class="hint" style="margin-top:0">Connects this extension to the task daemon on <code>ws://127.0.0.1:18880/ws</code> so it can receive/report autonomous browser-agent tasks. Leave the token empty to keep this extension fully idle (no daemon link) — the normal side-panel chat is unaffected either way.</p>
+      <label for="a-bagent-token">Daemon token</label>
+      <input type="password" id="a-bagent-token" placeholder="paste the token from the daemon's data/env (BROWSER_AGENT_TOKEN)">
+      <div class="hint">Must match the token the daemon was started with. Reconnects automatically (1s → 30s backoff) whenever this extension or the daemon restarts.</div>
     </fieldset>
   </section>
 
