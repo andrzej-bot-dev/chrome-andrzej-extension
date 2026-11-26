@@ -152,6 +152,75 @@ await check("null meta stays null, no crash", () => {
   assert.equal(t.flush()[0].meta, null);
 });
 
+// ------------------------------------------------------------------ trace-live: onOpen/onClose
+
+console.log("\nTracer: trace-live onOpen/onClose fire immediately, alongside the batch");
+await check("start()/end(): onOpen fires at start() with t0, onClose fires at end() with t1 >= t0", () => {
+  const opens = [], closes = [];
+  const t = new Tracer({
+    onOpen: (sid, pid, name, cat, t0) => opens.push({ sid, pid, name, cat, t0 }),
+    onClose: (sid, t1, meta) => closes.push({ sid, t1, meta }),
+  });
+  const span = t.start("llm.fetch", "llm", { model: "x" }, "root1");
+  // onOpen must have fired already — before any "work" happens — and onClose must not have yet.
+  assert.equal(opens.length, 1);
+  assert.equal(closes.length, 0);
+  assert.deepEqual(opens[0], { sid: span.sid, pid: "root1", name: "llm.fetch", cat: "llm", t0: opens[0].t0 });
+  span.end({ ok: true });
+  assert.equal(closes.length, 1);
+  assert.equal(closes[0].sid, span.sid);
+  assert.ok(closes[0].t1 >= opens[0].t0, "t1 must be >= t0");
+  assert.deepEqual(closes[0].meta, { model: "x", ok: true });
+  // The batch buffer is unaffected by the live hooks.
+  const [s] = t.flush();
+  assert.equal(s.sid, span.sid);
+});
+
+await check("end() idempotency also applies to onClose — second end() call doesn't refire it", () => {
+  let closeCount = 0;
+  const t = new Tracer({ onClose: () => closeCount++ });
+  const span = t.start("a", "action");
+  span.end();
+  span.end();
+  assert.equal(closeCount, 1);
+});
+
+await check("span() (after-the-fact) emits onOpen then onClose right away, t1 = t0 + dur", () => {
+  const opens = [], closes = [];
+  const t = new Tracer({
+    onOpen: (sid, pid, name, cat, t0) => opens.push({ sid, pid, name, cat, t0 }),
+    onClose: (sid, t1, meta) => closes.push({ sid, t1, meta }),
+  });
+  const t0 = 1000;
+  const sid = t.span("click.move", "mouse", t0, 42, { points: 5 }, "root2");
+  assert.equal(opens.length, 1);
+  assert.equal(closes.length, 1);
+  assert.deepEqual(opens[0], { sid, pid: "root2", name: "click.move", cat: "mouse", t0 });
+  assert.equal(closes[0].sid, sid);
+  assert.equal(closes[0].t1, 1042);
+  assert.deepEqual(closes[0].meta, { points: 5 });
+});
+
+await check("no onOpen/onClose callbacks given: start/end and span() work with zero exceptions", () => {
+  const t = new Tracer();
+  const span = t.start("a", "action");
+  span.end();
+  t.span("b", "action", Date.now(), 1);
+  assert.equal(t.flush().length, 2);
+});
+
+await check("batch flush() still returns every completed span even with live hooks attached", () => {
+  const t = new Tracer({ onOpen: () => {}, onClose: () => {} });
+  const a = t.start("a", "action");
+  const b = t.start("b", "action");
+  a.end();
+  b.end();
+  t.span("c", "action", Date.now(), 1);
+  const spans = t.flush();
+  assert.equal(spans.length, 3);
+  assert.deepEqual(spans.map((s) => s.name).sort(), ["a", "b", "c"]);
+});
+
 // ------------------------------------------------------------------ wiring: click
 
 console.log("\nwiring: clickByRef (idle mode, non-link element) emits the full click.* span tree");
