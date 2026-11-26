@@ -5,3 +5,11 @@ node_modules/
 .env
 *.log
 .DS_Store
+
+# pipeline artifacts (worktree review gate) — must NEVER be committed
+.TASK.json
+.REVIEW_PASS
+.REVIEW_FAIL
+.REVIEW_LOCK
+.REVIEW_DONE
+*.sugestie.md
