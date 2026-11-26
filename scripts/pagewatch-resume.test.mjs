@@ -355,5 +355,45 @@ console.log("finalize attribution: (g) VERIFY failure keeps search_input + submi
   });
 }
 
+// ---------------------------------------------------------------------------
+console.log("dismissal round-2: (h) fingerprint + success-check use the LIVE presence point (B3: drift vs stale skill coords)");
+{
+  await check("28px drift between skill coords and live presence -> both evals must use the LIVE point", async () => {
+    const LIVE_X = 361, LIVE_Y = 333; // skill sits at (333,333), presence drifted +28px
+    const seen = { fingerprintPoint: null, successPoint: null };
+    const dismissSkill = makeSkill({ id: "s5", role: "newsletter_close", x: DISMISS_X, y: DISMISS_Y });
+    const intake = fakeIntake([dismissSkill]);
+    const fakeCdp = {
+      async send(tabId, method, params) {
+        if (method !== "Runtime.evaluate") return {};
+        const expr = params.expression;
+        if (expr.includes("ocxDismissed")) {
+          const m = expr.match(/elementFromPoint\((\d+), (\d+)\)/);
+          console.log("  [dbg h] fingerprint branch hit, m=", m && m[0], "exprHead=", JSON.stringify(expr.slice(0, 120)));
+          seen.fingerprintPoint = m ? `${m[1]},${m[2]}` : null;
+          return { result: { value: { ok: true, marker: "m1" } } };
+        }
+        if (expr.includes("markerStillHit")) {
+          // success-check interpolates coords as consts (px/py), not inline literals
+          const m = expr.match(/const px = (\d+), py = (\d+)/);
+          seen.successPoint = m ? `${m[1]},${m[2]}` : null;
+          return { result: { value: { markerStillHit: false, rendered: false, url: "https://z.com/" } } };
+        }
+        if (expr.includes("input[type=password], input[type=email]") && !expr.includes("querySelectorAll(\"button")) return { result: { value: false } };
+        if (expr.includes("!r.width || !r.height")) return { result: { value: { ok: true, x: LIVE_X, y: LIVE_Y, w: 20, h: 20 } } }; // LIVE drifted coords
+        if (expr === "location.href") return { result: { value: "https://z.com/" } };
+        return { result: { value: null } };
+      },
+      async clickAtCoords(tabId, x, y) {},
+    };
+
+    const result = await skillsClient.runDismissalPlaybook(intake, fakeCdp, 1, { taskId: "t-h1", skills: [dismissSkill], attemptedSkillIds: new Set() });
+
+    assert.equal(result.dismissed, true);
+    assert.equal(seen.fingerprintPoint, `${LIVE_X},${LIVE_Y}`, "fingerprint must mark the LIVE presence point");
+    assert.equal(seen.successPoint, `${LIVE_X},${LIVE_Y}`, "post-click hit-test must query the SAME live point — stale skill coords resurrect the vacuous pass (B3)");
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
