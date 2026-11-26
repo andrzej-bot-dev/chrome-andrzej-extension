@@ -30,8 +30,10 @@ function fakeIntake(skills) {
     _skillWaiters: new Map(),
     _skillLlmWaiters: new Map(),
     attempts: [],
+    skillFetchProfiles: [], // viewport-profiles: every profile id sent on get-domain-skills
     send(msg) {
       if (msg.type === "get-domain-skills") {
+        intake.skillFetchProfiles.push(msg.profile); // viewport-profiles: parse the new field
         queueMicrotask(() => skillsClient.resolveDomainSkills(intake, { id: msg.id, skills }));
       } else if (msg.type === "skill-attempt") {
         intake.attempts.push(msg);
@@ -79,7 +81,7 @@ console.log("playbook: (a) RESUME — check() already met skips run() entirely f
     };
     const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: "https://x.com/" }) };
 
-    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t1", domain: "x.com", intent: "search_products", query: "cable" });
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t1", domain: "x.com", intent: "search_products", query: "cable", profile: "phone-android" });
 
     assert.equal(result.ran, true);
     assert.equal(result.verified, true, "url-pattern layer should verify without ever touching results_grid");
@@ -87,6 +89,10 @@ console.log("playbook: (a) RESUME — check() already met skips run() entirely f
     assert.ok(!calls.some((c) => c.fn === "clickAtCoords"), "FILL/SUBMIT must never click — everything was already satisfied");
     assert.ok(!calls.some((c) => c.fn === "humanTypeSupervised"), "FILL must never type — the input already held the query");
     assert.ok(!calls.some((c) => c.fn === "pressKey"), "SUBMIT must never press Enter — the tab was already on the results URL");
+    // viewport-profiles: the active profile id must ride on the get-domain-skills
+    // fetch AND on every skill-attempt the playbook reports.
+    assert.ok(intake.skillFetchProfiles.includes("phone-android"), "get-domain-skills must carry the active profile id");
+    assert.ok(intake.attempts.length > 0 && intake.attempts.every((a) => a.profile === "phone-android"), "every skill-attempt must carry the active profile id");
   });
 }
 
@@ -164,7 +170,7 @@ console.log("playbook: (b) REMEDIATION CYCLE — a blocker appears after FILL, g
     };
     const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: START_URL }) };
 
-    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t2", domain: "y.com", intent: "search_products", query: "widget" });
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t2", domain: "y.com", intent: "search_products", query: "widget", profile: "phone-android" });
 
     assert.equal(result.ran, true);
     assert.equal(result.dismissals.length, 1, "exactly one dismissal should have happened");
@@ -295,7 +301,7 @@ console.log("finalize attribution: (f) SWEEP failure must never report search_in
     };
     const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: START_URL }) };
 
-    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-f1", domain: "w.com", intent: "search_products", query: "thing" });
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-f1", domain: "w.com", intent: "search_products", query: "thing", profile: "phone-android" });
 
     assert.equal(result.ran, true);
     assert.equal(result.verified, false);
@@ -341,7 +347,7 @@ console.log("finalize attribution: (g) VERIFY failure keeps search_input + submi
     };
     const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: START_URL }) };
 
-    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-g1", domain: "v.com", intent: "search_products", query: "widget" });
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-g1", domain: "v.com", intent: "search_products", query: "widget", profile: "phone-android" });
 
     assert.equal(result.ran, true);
     assert.equal(result.verified, false);
