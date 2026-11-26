@@ -369,7 +369,6 @@ console.log("dismissal round-2: (h) fingerprint + success-check use the LIVE pre
         const expr = params.expression;
         if (expr.includes("ocxDismissed")) {
           const m = expr.match(/elementFromPoint\((\d+), (\d+)\)/);
-          console.log("  [dbg h] fingerprint branch hit, m=", m && m[0], "exprHead=", JSON.stringify(expr.slice(0, 120)));
           seen.fingerprintPoint = m ? `${m[1]},${m[2]}` : null;
           return { result: { value: { ok: true, marker: "m1" } } };
         }
