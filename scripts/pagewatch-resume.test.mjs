@@ -125,9 +125,12 @@ console.log("playbook: (b) REMEDIATION CYCLE — a blocker appears after FILL, g
         if (expr.includes("input[type=password], input[type=email]") && !expr.includes("querySelectorAll(\"button")) {
           return { result: { value: false } }; // dismissalGuardrailBlocks: not a login modal
         }
-        if (expr.includes("pointStillSameEl")) {
+        if (expr.includes("ocxDismissed")) {
+          return { result: { value: { ok: true, marker: "m1" } } }; // fingerprintClickPoint
+        }
+        if (expr.includes("markerStillHit")) {
           // dismissalSuccessCheck — "gone" once the fake click cleared it
-          return { result: { value: { stillVisible: world.dismissSkillVisible, pointStillSameEl: world.dismissSkillVisible, url: world.tabUrl } } };
+          return { result: { value: { markerStillHit: world.dismissSkillVisible, rendered: world.dismissSkillVisible, url: world.tabUrl } } };
         }
         if (expr.includes('!r.width || !r.height')) {
           // domPresenceCheck — distinguish input vs the dismiss skill by embedded coords
@@ -251,6 +254,104 @@ console.log("runDismissalPlaybook: (d) GUARDRAIL — an overlay holding a passwo
     assert.equal(result.dismissed, false);
     assert.ok(!calls.some((c) => c.fn === "clickAtCoords"), "the guardrail must prevent the click from ever happening");
     assert.equal(intake.attempts.length, 0, "a guardrail-blocked skill must never even be reported as an attempt");
+  });
+}
+
+// ---------------------------------------------------------------------------
+console.log("finalize attribution: (f) SWEEP failure must never report search_input (review B1 invariant)");
+{
+  await check("un-dismissable banner at SWEEP -> only dismissal attempts reported, input/submit untouched", async () => {
+    const calls = [];
+    const START_URL = "https://w.com/";
+    const world = { dismissSkillVisible: true, tabUrl: START_URL }; // banner NEVER clears
+    globalThis.chrome.tabs = { get: async () => ({ url: world.tabUrl }) };
+
+    const input = makeSkill({ id: "s1", role: "search_input", x: INPUT_X, y: INPUT_Y });
+    const dismissSkill = makeSkill({ id: "s3", role: "newsletter_close", x: DISMISS_X, y: DISMISS_Y });
+    const intake = fakeIntake([input, dismissSkill]);
+
+    const fakeCdp = {
+      async send(tabId, method, params) {
+        calls.push({ fn: "send", method });
+        if (method !== "Runtime.evaluate") return {};
+        const expr = params.expression;
+        if (expr === "window.__agentPageWatch ? window.__agentPageWatch.getState() : null") return { result: { value: null } };
+        if (expr.includes("__agentPageWatch")) return { result: { value: null } };
+        if (expr === "location.href") return { result: { value: world.tabUrl } };
+        if (expr.includes("input[type=password], input[type=email]") && !expr.includes("querySelectorAll(\"button")) return { result: { value: false } };
+        if (expr.includes("ocxDismissed")) return { result: { value: { ok: true, marker: "m1" } } };
+        if (expr.includes("markerStillHit")) return { result: { value: { markerStillHit: world.dismissSkillVisible, rendered: world.dismissSkillVisible, url: world.tabUrl } } };
+        if (expr.includes("!r.width || !r.height")) {
+          if (expr.includes(`elementFromPoint(${DISMISS_X}, ${DISMISS_Y})`)) return { result: { value: world.dismissSkillVisible ? { ok: true, x: DISMISS_X, y: DISMISS_Y, w: 20, h: 20 } : { ok: false } } };
+          return { result: { value: { ok: false } } };
+        }
+        return { result: { value: null } };
+      },
+      async clickAtCoords(tabId, x, y) { calls.push({ fn: "clickAtCoords", x, y }); }, // click never clears the banner
+      async pressKey() { calls.push({ fn: "pressKey" }); return { ok: true };
+      },
+      async humanTypeSupervised() { calls.push({ fn: "humanTypeSupervised" }); return { ok: true };
+      },
+    };
+    const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: START_URL }) };
+
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-f1", domain: "w.com", intent: "search_products", query: "thing" });
+
+    assert.equal(result.ran, true);
+    assert.equal(result.verified, false);
+    assert.ok(String(result.reason || "").includes("sweep"), `failure must be attributed to SWEEP, got: ${result.reason}`);
+    const skillIds = intake.attempts.map((a) => a.skillId);
+    assert.ok(skillIds.length > 0, "the dismissal attempt itself must be reported");
+    assert.ok(!skillIds.includes("s1"), "search_input must NOT be reported at all on a SWEEP failure — not even as fail");
+    assert.ok(skillIds.every((id) => id === "s3"), "only dismissal attempts should appear");
+  });
+}
+
+// ---------------------------------------------------------------------------
+console.log("finalize attribution: (g) VERIFY failure keeps search_input + submit_button verified:true/success");
+{
+  await check("URL lands on a NON-results page -> results_verification fails alone", async () => {
+    const START_URL = "https://v.com/";
+    const NON_RESULTS = "https://v.com/other?q=widget";
+    const world = { inputValue: "", tabUrl: START_URL };
+    globalThis.chrome.tabs = { get: async () => ({ url: world.tabUrl }) };
+
+    const input = makeSkill({ id: "s1", role: "search_input", x: INPUT_X, y: INPUT_Y });
+    const submit = makeSkill({ id: "s2", role: "submit_button", x: 222, y: 222 });
+    const resultsVerif = makeSkill({ id: "s4", role: "results_verification", x: 0, y: 0, urlPattern: "/search/" });
+    const intake = fakeIntake([input, submit, resultsVerif]);
+
+    const fakeCdp = {
+      async send(tabId, method, params) {
+        if (method !== "Runtime.evaluate") return {};
+        const expr = params.expression;
+        if (expr === "window.__agentPageWatch ? window.__agentPageWatch.getState() : null") return { result: { value: null } };
+        if (expr.includes("__agentPageWatch")) return { result: { value: null } };
+        if (expr.includes("!r.width || !r.height")) {
+          if (expr.includes(`elementFromPoint(${INPUT_X}, ${INPUT_Y})`)) return { result: { value: { ok: true, x: INPUT_X, y: INPUT_Y, w: 40, h: 20 } } };
+          if (expr.includes("elementFromPoint(222, 222)")) return { result: { value: { ok: true, x: 222, y: 222, w: 60, h: 20 } } };
+          return { result: { value: { ok: false } } };
+        }
+        if (expr.includes("const value = el.isContentEditable")) return { result: { value: { ok: true, value: world.inputValue } } };
+        return { result: { value: null } };
+      },
+      async clickAtCoords() {},
+      async pressKey() { world.tabUrl = NON_RESULTS; return { ok: true }; }, // navigates — but NOT to the results pattern
+      async humanTypeSupervised(tabId, text) { world.inputValue = text; return { ok: true }; },
+    };
+    const tools = { cdp: fakeCdp, getTargetTab: async () => ({ id: 1, url: START_URL }) };
+
+    const result = await playbook.tryRunSearchPlaybook({ tools, intake, taskId: "t-g1", domain: "v.com", intent: "search_products", query: "widget" });
+
+    assert.equal(result.ran, true);
+    assert.equal(result.verified, false);
+    const byId = Object.fromEntries(intake.attempts.map((a) => [a.skillId, a]));
+    assert.equal(byId.s1?.verified, true, "search_input must stay verified:true on a VERIFY-stage failure");
+    assert.equal(byId.s1?.outcome, "success");
+    assert.equal(byId.s2?.verified, true, "submit_button must stay verified:true on a VERIFY-stage failure");
+    assert.equal(byId.s2?.outcome, "success");
+    assert.equal(byId.s4?.verified, false, "results_verification owns the VERIFY failure");
+    assert.equal(byId.s4?.outcome, "fail");
   });
 }
 
