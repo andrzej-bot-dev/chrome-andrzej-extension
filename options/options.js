@@ -5,6 +5,7 @@ import { loadSettings, saveSettings } from "../lib/settings.js";
 import { DirectBackend } from "../lib/direct.js";
 import { PROVIDER_PRESETS } from "../lib/providers.js";
 import { brandSvg } from "../lib/brandicons.js";
+import { initSkillsTab } from "./skills-tab.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,7 +63,7 @@ const AUTO_FIELDS = [
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
   { id: "a-bagent-token", pick: (v) => ["browserAgentToken", v.trim()] },
 ];
-const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay"]; // {checked} -> same-named keys
+const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay", "a-learn", "a-learn-use"]; // {checked} -> same-named keys
 
 function collectPatch() {
   const patch = {};
@@ -81,6 +82,8 @@ function collectPatch() {
   // Checkbox fields (explicit keys — clearer than a mapping loop)
   if ($("a-screenshots")) patch.allowScreenshots = $("a-screenshots").checked;
   if ($("a-cursor-overlay")) patch.actionCursorOverlay = $("a-cursor-overlay").checked;
+  if ($("a-learn")) patch.learnEnabled = $("a-learn").checked;
+  if ($("a-learn-use")) patch.learnUseSkills = $("a-learn-use").checked;
 
   const providerKeys = {}, providerModels = {}, providerBaseUrls = {};
   for (const p of PROVIDER_PRESETS) {
@@ -372,6 +375,9 @@ async function init() {
   $("a-cursor-overlay").checked = s.actionCursorOverlay !== false;
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
   $("a-bagent-token").value = s.browserAgentToken || "";
+  $("a-learn").checked = s.learnEnabled !== false;
+  $("a-learn-use").checked = s.learnUseSkills !== false;
+  initSkillsTab();
 
   STORED_KEYS = { ...(s.providerKeys || {}) };
   MODELS_CACHE = { ...(s.providerModelsCache || {}) };
