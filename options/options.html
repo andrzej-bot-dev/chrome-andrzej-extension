@@ -99,6 +99,27 @@
     #or-body .prov-row { border-color: rgba(101,98,255,.45); }
     .divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 20px 0 12px; }
     .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+    /* Skills tab (learned skills, lib/learn/) */
+    .sk-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+    .sk-btn { padding: 6px 12px; font-size: 12px; font-weight: 600; }
+    .sk-site { border: 1px solid var(--border); border-radius: 11px; background: var(--bg3); padding: 10px 12px; margin-bottom: 12px; }
+    .sk-site > summary { cursor: pointer; margin: 0; }
+    .sk-site-name { font-weight: 700; font-size: 13.5px; }
+    .sk-card { border: 1px solid var(--border); border-radius: 9px; background: var(--bg2); padding: 8px 10px; margin-top: 8px; }
+    .sk-card.off { opacity: .6; }
+    .sk-card > summary { cursor: pointer; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .sk-name { font: 600 12.5px ui-monospace, Menlo, monospace; }
+    .sk-desc { color: var(--muted); font-size: 12px; flex: 1 1 100%; }
+    .sk-steps { margin: 8px 0 4px; padding-left: 22px; font-size: 12.5px; }
+    .sk-steps li { margin: 5px 0; }
+    .sk-thumb { height: 22px; max-width: 150px; vertical-align: middle; margin-right: 8px; border: 1px solid var(--border); border-radius: 4px; background: #fff; object-fit: contain; }
+    .sk-step-main { vertical-align: middle; }
+    .sk-opt { color: var(--muted); font-size: 11px; }
+    .sk-expect { display: block; color: var(--muted); font-size: 11.5px; }
+    .sk-fail { color: #e05252; }
+    .sk-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .sk-pb { margin-top: 10px; font-size: 12.5px; }
+    .sk-pb-row { margin: 3px 0; word-break: break-word; }
   </style>
 </head>
 <body>
@@ -108,6 +129,7 @@
   <nav class="tabs">
     <button type="button" data-tab="models" class="active">🔑 Models & keys</button>
     <button type="button" data-tab="assistant">⚙︎ Assistant & actions</button>
+    <button type="button" data-tab="skills">🎓 Skills</button>
     <button type="button" data-tab="bagent">🤖 Browser-Agent</button>
   </nav>
 
@@ -164,6 +186,28 @@
       <label class="check"><input type="checkbox" id="a-screenshots"> Allow sending screenshots to the model (if the backend supports them)</label>
 
       <label class="check"><input type="checkbox" id="a-cursor-overlay"> Show the orange agent-action cursor on pages (click/type trace, visible in the tab stream)</label>
+    </fieldset>
+  </section>
+
+  <!-- ================= TAB: LEARNED SKILLS ================= -->
+  <section id="tab-skills" class="tab-pane">
+    <fieldset>
+      <legend>Learning</legend>
+      <p class="hint" style="margin-top:0">When a task finishes successfully, the assistant studies what it did on that site and saves it as reusable <b>skills</b> (small recorded procedures with parameters, e.g. “set the departure city”). The next similar task — or just a part of it — replays those skills directly in the page, checking every step on screen, instead of asking the model for each click.</p>
+      <label class="check"><input type="checkbox" id="a-learn"> Learn from finished tasks</label>
+      <label class="check"><input type="checkbox" id="a-learn-use"> Use learned skills on later tasks</label>
+      <div class="hint" style="margin-top:8px">Skills stay in this browser only. Passwords, card fields and pay / buy / delete buttons are never made part of a skill. Learning uses one extra model call after a task; planning a replay uses one small call (none when the task is repeated word for word). Direct-mode models only.</div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Learned skills</legend>
+      <div class="sk-toolbar">
+        <button type="button" class="ghost sk-btn" id="sk-export">Export…</button>
+        <button type="button" class="ghost sk-btn" id="sk-import">Import…</button>
+        <input type="file" id="sk-import-file" accept="application/json,.json" hidden>
+        <button type="button" class="ghost sk-btn" id="sk-clear">Forget everything</button>
+      </div>
+      <div id="skills-root"></div>
     </fieldset>
   </section>
 

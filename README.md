@@ -20,6 +20,10 @@ LLM via API**: OpenRouter (one key, every model) or a direct provider key.
 - 🔧 server action preview: when OpenClaw uses its own tools (bash, etc.),
   chips with their status appear in the transcript
 - 🌟 page edge glow when the agent is working + highlight on clicked elements
+- 🎓 **learns from finished tasks**: after a task ends successfully it saves what it did on that
+  site as reusable, parameterized *skills*; the next similar task (or just part of one) is
+  replayed straight in the page — every step checked on screen — instead of asking the model
+  for each click (see [Learning](#4b-learning-skills--playbooks))
 - 🧩 zero dependencies and builds — pure JS, load the directory via "Load unpacked"
 
 Your OpenClaw keeps its personality, memory and tools — the extension
@@ -285,7 +289,8 @@ header is simply `/model <id>` for the current session.
 `screenshot`, `click`, `fill`, `press`, `select_option`, `scroll`, `find`,
 `navigate`, `back`, `new_tab`, `wait_for`, `wait`, `tab_info`,
 `spawn_workers` (parallel sub-workers — see below; aliases: `fan_out`, `parallel`,
-`map_tasks`).
+`map_tasks`), and — once something has been learned on the current site —
+`skill` / `skill_chain` (replay learned skills, see [Learning](#4b-learning-skills--playbooks)).
 
 ### Parallel fan-out (orchestration of multiple LLM sessions)
 
@@ -322,6 +327,101 @@ Planner (main session, strong model):
 - Requires a **selected direct provider with an API key** for workers (they use
   DirectBackend, not the OpenClaw gateway). Configure in ⚙ Settings → Models & keys.
 
+## 4b. Learning: skills & playbooks
+
+The first time a task is done on a site, the model works it out click by click. When
+that task **finishes successfully**, the extension learns from it, so the next similar
+task runs mostly *without* the model:
+
+```
+task 1  "find flights Stockholm → Warsaw on 12 Dec"      17 model calls   (learning afterwards: +1 call)
+task 2  "find flights Gothenburg → Kraków on 5 Jan"       1 planning call + 1 call to read the result
+task 2 again, word for word                               0 planning calls + 1 call to read the result
+```
+
+**What is recorded.** For every state-changing action of the model-driven run, real
+page state — never the model's own claims: *before* the action the target's descriptor
+(role, label, containers, stable attributes, position), a screenshot crop of how it
+looks, and the control list of the page; *after* it, what the page actually did (value
+in the field, controls that appeared/vanished, URL, and how much of the screen changed).
+
+**What is learned** (one model call after the task, `lib/learn/learner.js`). The model
+only does the semantic part — cut the session into small sub-goals (*skills*: "open the
+search", "set the origin", "run the search", "dismiss the notice"…), name them, mark
+which typed values / clicked labels are **parameters**, drop dead ends — by pointing at
+recorded step numbers. Everything concrete comes from the recording, and every template
+the model proposes is accepted only if it reproduces what was really typed or clicked.
+The whole task is also kept as a *playbook* (the chain of skills with task-level
+parameters).
+
+**How a later task uses it.**
+
+1. *Before the first model call* the goal is matched to the site's skills: an identical
+   goal replays its remembered chain with no model call at all; otherwise one small
+   planning call (goal + skill catalog, no page content) returns the chain and converts
+   values into each parameter's format. (Only a self-contained task description is
+   remembered word for word — not a short reply like "yes, go on", and not a goal that
+   says "tomorrow": the same words would mean something else next time.)
+2. The chain is replayed in the page. Each step: **look** for the control again (scored
+   match on role + label + context + stable attributes — not one brittle selector),
+   **check** that a person could act on it (rendered, in view, not covered — hit-tested —
+   enabled, and still *looking* like the learned control), **act** with real input
+   events, **watch** the screen until it reacts and settles, **confirm** the learned
+   postcondition — judged as a *change* against the page right before the action:
+   something that was on screen all along proves nothing, a URL that already matched has
+   to actually move, and when nothing can be judged from the page the screen itself must
+   have reacted the way it did when recorded. Something covering the target (cookie
+   banner, newsletter modal) is closed, but only through a close / decline control — a
+   dialog that asks for a decision ("Delete this trip?") or for a sign-in is never
+   answered: the step stops there and the model takes over.
+3. The model then gets a report of what is already done plus the current page, and
+   only does what is left — typically reading the result.
+4. If only *part* of a task is familiar, the model sees a `[LEARNED SKILLS]` catalog for
+   the site and can call skills itself mid-task:
+   `{"tool":"skill","name":"set_origin","args":{"origin":"Oslo"}}` or several at once with
+   `skill_chain`.
+
+**When a skill no longer fits** (the site changed), the step fails with a precise reason
+("cannot find combobox "Where to?" — closest on screen: combobox "Destination airport""),
+nothing is clicked blindly, the model finishes by hand, and that run is learned from
+again — the skill is repaired under the same name. Small changes (new ids, moved
+elements, restyled controls) don't need that: a confirmed step refreshes the stored
+descriptor on its own. A skill that keeps failing is switched off until re-learned.
+
+**Safety.** Password / card / one-time-code fields, typed card numbers, and pay / buy /
+order / delete / send controls (English, Polish, Swedish, German labels) never become
+part of a skill. A replay additionally
+
+- reads the label of the control it is about to click *at that moment* — a button that
+  now says "Delete" or "Zapłać" is refused, whatever it said when it was learned;
+- never repeats a click (a second one could submit twice) — only plain typing into a
+  cleared field is retried once — and leaves a control alone that already is in the
+  wanted state (a ticked box is not clicked again);
+- never navigates off the skill's own site: a task argument can fill a query string,
+  never the host;
+- stays in the tab it started in, and stops in the middle of a step when you press stop.
+
+Only a **verified** success is learned from. Replayed actions go through the same tool
+layer as the model's own, so the zero-checkout block and captcha handling apply; running
+a macro needs the same approval a single action would (asked once for the whole chain;
+always asked when it contains a submit-type button). Imported skills are re-validated
+and start unproven. Skills live in this browser's local storage only; the
+learning call sends the recorded step list (labels, URLs and the non-secret values that
+were typed) to the same model provider that just ran the task — nothing beyond what that
+task already showed it.
+
+Manage everything in ⚙︎ Settings → **🎓 Skills**: switch learning / replay on or off,
+inspect each skill (steps, the remembered look of each control, success stats), disable
+or delete skills, export / import.
+
+Limits of this version: one site per skill; no multi-tab or drag-and-drop steps; a
+target whose label depends on a value in a way that isn't the value itself (e.g. a
+calendar cell for a date written differently) falls back to the model for that step;
+needs a direct-mode model. When the browser renders no frames (display asleep / locked,
+window minimised) nothing can be *looked at*: skills are then learned without the
+controls' pictures and replayed on page-state evidence alone, and a step that could only
+be confirmed by seeing the screen react is handed to the model.
+
 ## 5. Security
 
 - **Default mode: ask for everything** — every state-changing action
@@ -354,6 +454,7 @@ Planner (main session, strong model):
 | "No API key for…" | Direct mode without a key — add a provider key in ⚙︎ Settings (section 1b) |
 | "Bad API key for…" (401) | Key invalid/expired — generate a new one from the provider and paste again |
 | Provider model not in list | Click "Fetch models" in the "Models & keys" tab; if still missing — check address in "Advanced" |
+| Tasks get slow, screenshots fail with "the tab is not rendering frames" | The browser produces no frames: the machine's display is asleep or locked, or the window is minimised. The agent keeps working "blind" (mouse moves are no longer waited on, screenshots fail fast instead of hanging; learned skills are then confirmed from page state only). To get pixels back keep the display awake (macOS: `caffeinate -d`); a headless Chrome can be started with `--disable-gpu-vsync --disable-frame-rate-limit` |
 
 For diagnostics, enable "debug panel" in options — it shows raw WS frames
 (with token and signature masked).
@@ -386,12 +487,28 @@ lib/device.js          — Ed25519 device identity (OpenClaw pairing)
 lib/agent.js           — agent loop + ```browser block protocol
 lib/agent/context.js   — context economy: marked sections, snapshot diffs, safe JSON, compaction helpers
 lib/worker.js          — stateless sub-agent (browser DOM heavy lifting, structured reports)
+lib/learn/session.js   — learning glue per conversation/task: record → replay → learn
+lib/learn/recorder.js  — trace recorder (ground truth of every action: before/after page state)
+lib/learn/learner.js   — learning pass: trace → parameterized skills (model segments, recording decides)
+lib/learn/planner.js   — goal → chain of skills (exact repeat, else one small model call)
+lib/learn/runner.js    — skill replay: look → check → act → watch → confirm
+lib/learn/pagelib.js   — in-page library: describe / locate / probe elements, postconditions
+lib/learn/visual.js    — screenshot evidence: screen-change grid, control "look" signature
+lib/learn/store.js     — skills / playbooks storage, trust rules, export/import
 lib/tools.js           — tool executor within a tab group
 lib/settings.js        — settings (chrome.storage)
 sidepanel/panel.*      — thin chat view (Port to service worker)
 sidepanel/md.js        — Markdown renderer
 content/content.js     — DOM actions: snapshot, click, typing, scroll…
-options/options.*      — settings page (tabs: models/keys, OpenClaw, assistant)
+options/options.*      — settings page (tabs: models/keys, assistant, skills, browser-agent)
+options/skills-tab.js  — the 🎓 Skills tab (learned skills manager)
+scripts/*.test.mjs     — unit tests, plain Node: `for f in scripts/*.test.mjs; do node "$f"; done`
+scripts/e2e/           — end-to-end test of learning in a real Chrome (fixture site + stand-in
+                         model + stand-in daemon): `node scripts/e2e/learn-e2e.mjs`
+                         (`E2E_NO_FRAMES=1` runs it with a browser that renders no frames —
+                         the "can't see the screen" path);
+                         `node scripts/e2e/locator-roundtrip.mjs <url…>` checks the element
+                         locator against real sites (describe every control → find it again)
 ```
 
 Architecture: the panel is just a view — the WebSocket to OpenClaw and agent loops

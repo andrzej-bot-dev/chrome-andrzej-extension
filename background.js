@@ -17,6 +17,8 @@ import { GroupManager } from "./lib/groups.js";
 import { ChatController } from "./lib/controller.js";
 import { TaskIntake } from "./lib/taskintake.js";
 import * as tabStream from "./lib/stream.js";
+import { resumePendingLearning } from "./lib/learn/session.js";
+import { makeLearnLlm } from "./lib/learn/llm.js";
 
 let settings = { ...DEFAULTS };
 let settingsReady = loadSettings().then(async (s) => {
@@ -46,6 +48,13 @@ let settingsReady = loadSettings().then(async (s) => {
     try { await saveSettings(patch); settings = { ...settings, ...patch }; } catch { /* storage unavailable */ }
   }
   taskIntake.refresh(); // idle until a browserAgentToken is configured — see lib/taskintake.js
+  // LEARN: a service worker killed mid-learning leaves the recorded trace in
+  // storage (lib/learn/store.js pending queue) — finish learning from it now.
+  if (settings.learnEnabled !== false && settings.backendMode === "direct") {
+    setTimeout(() => {
+      resumePendingLearning({ llm: makeLearnLlm({ getSettings }) }).catch((e) => console.warn("[learn] resume failed:", e?.message || e));
+    }, 4000);
+  }
 });
 const getSettings = () => settings;
 
@@ -324,7 +333,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   const keys = ["gatewayUrl", "gatewayUrlRemote", "gatewayToken", "assistantName",
     "actionMode", "maxSteps", "allowScreenshots", "allowedSites",
     "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit", "modelThinking",
-    "browserAgentToken"];
+    "browserAgentToken", "learnEnabled", "learnUseSkills"];
   if (!keys.some((k) => k in changes)) return;
   settings = await loadSettings();
   groups.assistantName = settings.assistantName;

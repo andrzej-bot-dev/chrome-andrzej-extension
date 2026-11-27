@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Andrzej — AI Automation",
-  "version": "0.2.33",
+  "version": "0.3.0",
   "description": "AI automation agent in Chrome's side panel — let it work on web pages: click, fill forms, navigate. Bring your own API key.",
   "minimum_chrome_version": "137",
   "action": {
@@ -24,7 +24,8 @@
     "activeTab",
     "contextMenus",
     "alarms",
-    "debugger"
+    "debugger",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "<all_urls>"
