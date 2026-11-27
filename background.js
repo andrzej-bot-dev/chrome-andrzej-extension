@@ -333,11 +333,11 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   const keys = ["gatewayUrl", "gatewayUrlRemote", "gatewayToken", "assistantName",
     "actionMode", "maxSteps", "allowScreenshots", "allowedSites",
     "providerKeys", "providerModels", "providerBaseUrls", "directMaxTokens", "contextTokenLimit", "modelThinking",
-    "browserAgentToken", "learnEnabled", "learnUseSkills"];
+    "browserAgentToken", "daemonWsUrl", "instanceName", "acceptTasks", "learnEnabled", "learnUseSkills"];
   if (!keys.some((k) => k in changes)) return;
   settings = await loadSettings();
   groups.assistantName = settings.assistantName;
-  if (changes.browserAgentToken) taskIntake.refresh();
+  if (changes.browserAgentToken || changes.daemonWsUrl || changes.instanceName || changes.acceptTasks) taskIntake.refresh(); // refresh() compares the connection signature itself
 
   if (changes.gatewayUrl || changes.gatewayUrlRemote || changes.gatewayToken) {
     gateway?.close(); gateway = null;
