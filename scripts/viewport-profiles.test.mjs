@@ -194,7 +194,7 @@ console.log("skills-client: (c) profile threading + catalog caching");
 }
 
 // ---------------------------------------------------------------------------
-console.log("stream.js: (d) emulated frames clip to the device viewport + carry profile/dsf; desktop frames stay plain");
+console.log("stream.js: (d) emulated frames show the device viewport + carry profile/dsf; desktop frames stay plain");
 {
   const TAB = 7777;
   // Mock chrome before importing lib/stream.js (it pulls lib/cdp.js, whose
@@ -235,13 +235,16 @@ console.log("stream.js: (d) emulated frames clip to the device viewport + carry 
     return shots[shots.length - 1];
   }
 
-  await check("non-desktop (phone) frame: captureScreenshot uses a clip at the CSS viewport; payload has profile+dsf", async () => {
+  await check("non-desktop (phone) frame: a plain capture under the device-metrics override; payload has profile+dsf", async () => {
     stream.setStreamTabProfile(TAB, PHONE);
     debuggerCalls.length = 0;
     stream.handleShotReq({ reqId: "r1", tabId: TAB });
     const shot = await waitShot();
     const cap = debuggerCalls.find((c) => c.method === "Page.captureScreenshot");
-    assert.deepEqual(cap.params.clip, { x: 0, y: 0, width: 412, height: 915, scale: 1 });
+    // No clip: under the override a plain capture IS the device viewport, and a
+    // clip is in document coordinates — {x:0,y:0} showed the top of the page
+    // however far it was scrolled (scripts/stream-capture.test.mjs has the rest).
+    assert.equal(cap.params.clip, undefined);
     assert.equal(shot.profile, "phone-android");
     assert.equal(shot.dsf, 2);
     assert.equal(shot.viewportWidth, 412);
