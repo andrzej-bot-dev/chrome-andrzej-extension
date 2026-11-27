@@ -1,10 +1,11 @@
 // Settings page — auto-saving. No "Save" button: every field persists shortly
 // after you stop typing (debounced). Model lists are searchable comboboxes —
 // plain <select> doesn't scale to OpenRouter's 300+ models.
-import { loadSettings, saveSettings } from "../lib/settings.js";
+import { loadSettings, saveSettings, DEFAULTS } from "../lib/settings.js";
 import { DirectBackend } from "../lib/direct.js";
 import { PROVIDER_PRESETS } from "../lib/providers.js";
 import { brandSvg } from "../lib/brandicons.js";
+import { resolveInstanceName, normalizeInstanceName } from "../lib/daemon-link.js";
 import { initSkillsTab } from "./skills-tab.js";
 
 const $ = (id) => document.getElementById(id);
@@ -62,8 +63,10 @@ const AUTO_FIELDS = [
   { id: "a-maxtok", num: true, clamp: [256, 128000, 8192], key: "directMaxTokens" },
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
   { id: "a-bagent-token", pick: (v) => ["browserAgentToken", v.trim()] },
+  { id: "a-daemon-url", pick: (v) => ["daemonWsUrl", v.trim() || DEFAULTS.daemonWsUrl] },
+  { id: "a-instance", pick: (v) => ["instanceName", normalizeInstanceName(v)] },
 ];
-const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay", "a-learn", "a-learn-use"]; // {checked} -> same-named keys
+const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay", "a-learn", "a-learn-use", "a-accept-tasks"]; // {checked} -> same-named keys
 
 function collectPatch() {
   const patch = {};
@@ -84,6 +87,7 @@ function collectPatch() {
   if ($("a-cursor-overlay")) patch.actionCursorOverlay = $("a-cursor-overlay").checked;
   if ($("a-learn")) patch.learnEnabled = $("a-learn").checked;
   if ($("a-learn-use")) patch.learnUseSkills = $("a-learn-use").checked;
+  if ($("a-accept-tasks")) patch.acceptTasks = $("a-accept-tasks").checked;
 
   const providerKeys = {}, providerModels = {}, providerBaseUrls = {};
   for (const p of PROVIDER_PRESETS) {
@@ -375,6 +379,10 @@ async function init() {
   $("a-cursor-overlay").checked = s.actionCursorOverlay !== false;
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
   $("a-bagent-token").value = s.browserAgentToken || "";
+  $("a-daemon-url").value = s.daemonWsUrl === DEFAULTS.daemonWsUrl ? "" : (s.daemonWsUrl || "");
+  $("a-instance").value = s.instanceName || "";
+  $("a-instance").placeholder = await resolveInstanceName({ instanceName: "" }); // effective auto name
+  $("a-accept-tasks").checked = s.acceptTasks !== false;
   $("a-learn").checked = s.learnEnabled !== false;
   $("a-learn-use").checked = s.learnUseSkills !== false;
   initSkillsTab();

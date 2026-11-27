@@ -220,6 +220,17 @@
       <input type="password" id="a-bagent-token" placeholder="paste the token from the daemon's data/env (BROWSER_AGENT_TOKEN)">
       <div class="hint">Must match the token the daemon was started with. Reconnects automatically (1s → 30s backoff) whenever this extension or the daemon restarts.</div>
     </fieldset>
+    <fieldset>
+      <legend>Daemon</legend>
+      <label for="a-daemon-url">Daemon WS URL</label>
+      <input type="text" id="a-daemon-url" placeholder="ws://127.0.0.1:18880/ws">
+      <div class="hint">Empty = <code>ws://127.0.0.1:18880/ws</code>. Changing it reconnects immediately.</div>
+      <label for="a-instance">Instance name</label>
+      <input type="text" id="a-instance" maxlength="32" placeholder="inst-xxxx">
+      <div class="hint">Identifies this browser to the daemon (<code>a-z 0-9 -</code>, max 32). Empty = the auto-generated name shown as placeholder (kept across restarts).</div>
+      <label><input type="checkbox" id="a-accept-tasks"> Przyjmuj zadania AI</label>
+      <div class="hint">Unchecked = still connected (tab preview, DO MODE, human clicks work) but no new tasks are dispatched here.</div>
+    </fieldset>
   </section>
 
   <p class="hint">✨ All changes save automatically. <span id="status"></span></p>
