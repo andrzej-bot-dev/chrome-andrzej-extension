@@ -94,7 +94,7 @@ await t("refresh: hello carries instance+acceptTasks; unchanged signature = no r
   assert.equal(FakeWS.all.length, 1);
   assert.equal(FakeWS.all[0].url, base.daemonWsUrl);
   FakeWS.all[0].fire("open");
-  assert.deepEqual(FakeWS.all[0].sent[0], { type: "hello", token: "tok", version: "0.3.2-multi-instance", instance: "pi5", acceptTasks: true });
+  assert.deepEqual(FakeWS.all[0].sent[0], { type: "hello", token: "tok", version: "0.3.3-pairing", instance: "pi5", acceptTasks: true });
   await ti.refresh(); await set({ maxSteps: 5 });
   assert.equal(FakeWS.all.length, 1, "no reconnect when nothing relevant changed");
   let n = 1;
@@ -107,7 +107,7 @@ await t("refresh: hello carries instance+acceptTasks; unchanged signature = no r
   }
   const last = FakeWS.all[n - 1];
   assert.equal(last.url, "ws://mac:18880/ws");
-  assert.deepEqual(last.sent[0], { type: "hello", token: "tok2", version: "0.3.2-multi-instance", instance: "mac", acceptTasks: false });
+  assert.deepEqual(last.sent[0], { type: "hello", token: "tok2", version: "0.3.3-pairing", instance: "mac", acceptTasks: false });
   ti.disconnect();
 });
 await t("empty instanceName → generated name in hello; empty URL → default", async () => {
