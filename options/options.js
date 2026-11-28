@@ -6,6 +6,7 @@ import { DirectBackend } from "../lib/direct.js";
 import { PROVIDER_PRESETS } from "../lib/providers.js";
 import { brandSvg } from "../lib/brandicons.js";
 import { resolveInstanceName, normalizeInstanceName } from "../lib/daemon-link.js";
+import { pairDevice, normalizePairCode, normalizePairBase } from "../lib/pairing.js";
 import { initSkillsTab } from "./skills-tab.js";
 
 const $ = (id) => document.getElementById(id);
@@ -64,6 +65,7 @@ const AUTO_FIELDS = [
   { id: "a-maxctx", num: true, clamp: [0, 1000000, 0], key: "contextTokenLimit" },
   { id: "a-bagent-token", pick: (v) => ["browserAgentToken", v.trim()] },
   { id: "a-daemon-url", pick: (v) => ["daemonWsUrl", v.trim() || DEFAULTS.daemonWsUrl] },
+  { id: "a-pair-base", pick: (v) => ["pairBase", normalizePairBase(v)] },
   { id: "a-instance", pick: (v) => ["instanceName", normalizeInstanceName(v)] },
 ];
 const AUTO_CHECKS = ["a-screenshots", "a-cursor-overlay", "a-learn", "a-learn-use", "a-accept-tasks"]; // {checked} -> same-named keys
@@ -367,6 +369,35 @@ async function fetchModels(pid) {
 
 // ---------------------------------------------------------------- init
 
+function wirePairing() {
+  const code = $("a-pair-code"), btn = $("a-pair-btn"), out = $("a-pair-status");
+  if (!code || !btn) return;
+  code.addEventListener("input", () => { code.value = normalizePairCode(code.value); });
+  const run = async () => {
+    if (!code.value.trim()) return; // empty code: manual config is untouched
+    btn.disabled = true;
+    out.className = "prov-result"; out.textContent = "…";
+    // Same save path as the rest of Options: pairDevice persists through saveSettings.
+    const r = await pairDevice({
+      base: $("a-pair-base").value,
+      code: code.value,
+      settings: { instanceName: normalizeInstanceName($("a-instance").value) },
+      saveSettings,
+    });
+    out.className = "prov-result " + (r.ok ? "ok" : "err");
+    out.textContent = r.message;
+    if (r.ok) {
+      $("a-daemon-url").value = r.wsUrl === DEFAULTS.daemonWsUrl ? "" : r.wsUrl;
+      $("a-bagent-token").value = r.token;
+      $("a-pair-base").value = r.base;
+      code.value = "";
+    }
+    btn.disabled = false;
+  };
+  btn.addEventListener("click", run);
+  code.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+}
+
 async function init() {
   wireTabs();
 
@@ -380,6 +411,7 @@ async function init() {
   $("a-maxctx").value = s.contextTokenLimit ?? 0;
   $("a-bagent-token").value = s.browserAgentToken || "";
   $("a-daemon-url").value = s.daemonWsUrl === DEFAULTS.daemonWsUrl ? "" : (s.daemonWsUrl || "");
+  $("a-pair-base").value = s.pairBase || DEFAULTS.pairBase;
   $("a-instance").value = s.instanceName || "";
   $("a-instance").placeholder = await resolveInstanceName({ instanceName: "" }); // effective auto name
   $("a-accept-tasks").checked = s.acceptTasks !== false;
@@ -391,6 +423,7 @@ async function init() {
   MODELS_CACHE = { ...(s.providerModelsCache || {}) };
   buildProviderRows(s.providerKeys || {}, s.providerModels || {}, s.providerBaseUrls || {});
   wireAutoSave();
+  wirePairing();
 
   // Auto-fetch models on init for providers with a key (+ OpenRouter's public catalog, keyless)
   for (const p of PROVIDER_PRESETS) {

@@ -214,6 +214,21 @@
   <!-- ================= TAB: BROWSER-AGENT DAEMON ================= -->
   <section id="tab-bagent" class="tab-pane">
     <fieldset>
+      <legend>Sparuj urządzenie</legend>
+      <p class="hint" style="margin-top:0">W PWA (<code>tabs.andrzej.party</code> → Ustawienia → Instancje) wybierz „Sparuj urządzenie” i wpisz tutaj wyświetlony kod. Połączenie skonfiguruje się samo.</p>
+      <label for="a-pair-code">Kod parowania</label>
+      <div class="prov-line">
+        <input type="text" id="a-pair-code" maxlength="9" placeholder="np. K7M2-XQ49" autocomplete="off" spellcheck="false" style="text-transform:uppercase">
+        <button type="button" id="a-pair-btn">🔗 Sparuj</button>
+      </div>
+      <div id="a-pair-status" class="prov-result"></div>
+      <label for="a-pair-base">Adres daemona (HTTP)</label>
+      <input type="text" id="a-pair-base" placeholder="https://tabs.andrzej.party">
+      <div class="hint">Używany tylko do parowania (nie jest adresem WebSocket).</div>
+    </fieldset>
+    <details>
+      <summary>Ręczna konfiguracja (zaawansowane)</summary>
+    <fieldset>
       <legend>Browser-agent daemon link</legend>
       <p class="hint" style="margin-top:0">Connects this extension to the task daemon on <code>ws://127.0.0.1:18880/ws</code> so it can receive/report autonomous browser-agent tasks. Leave the token empty to keep this extension fully idle (no daemon link) — the normal side-panel chat is unaffected either way.</p>
       <label for="a-bagent-token">Daemon token</label>
@@ -231,6 +246,7 @@
       <label><input type="checkbox" id="a-accept-tasks"> Przyjmuj zadania AI</label>
       <div class="hint">Unchecked = still connected (tab preview, DO MODE, human clicks work) but no new tasks are dispatched here.</div>
     </fieldset>
+    </details>
   </section>
 
   <p class="hint">✨ All changes save automatically. <span id="status"></span></p>
